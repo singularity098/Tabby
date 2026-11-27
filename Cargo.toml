@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/tablature"]
+members = [
+    "crates/tablature",
+    "crates/tabby-core",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,7 +12,26 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/singularity098/Tabby"
 rust-version = "1.88"
 
+[workspace.dependencies]
+tablature = { path = "crates/tablature" }
+tabby-core = { path = "crates/tabby-core" }
+# MIDI files and chiptunes imported as tab: that code lives in Chippy.
+chippy-tab = { git = "https://github.com/singularity098/Chippy", branch = "main", default-features = false }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+tempfile = "3"
+
+# Chippy's crates depend on the tablature crate from this repository: use
+# the copy here, so both sides share one.
+[patch."https://github.com/singularity098/Tabby"]
+tablature = { path = "crates/tablature" }
+
 [profile.dev]
+# Chippy's emulators are far too slow unoptimised to import in good time.
 opt-level = 1
 
 [profile.dev.package."*"]

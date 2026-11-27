@@ -1,0 +1,510 @@
+//! Playing the song through a SoundFont: the document's MIDI events
+//! ([`tablature::doc::perform`]) sent to RustySynth on time, and its sound
+//! sent to the speakers (cpal: ALSA, WASAPI, CoreAudio, or Oboe on
+//! Android).
+//!
+//! The speed can be changed while playing (slower to learn a passage,
+//! faster to practise it): the song's clock runs at that rate, so the
+//! notes come sooner or later but keep their pitch. A loop plays a stretch
+//! of bars over and over; a metronome clicks the beats, and a count-in
+//! clicks a bar before playing starts.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{anyhow, Result};
+use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
+use tablature::doc::perform::{Event, Msg, Performance};
+
+/// How often (in frames) events are sent to the synthesizer.
+const BLOCK: usize = 64;
+
+/// What plays.
+struct Engine {
+    synth: Option<Synthesizer>,
+    font: Option<Arc<SoundFont>>,
+    rate: u32,
+    events: Vec<Event>,
+    /// Metronome clicks (ms): accented (bar starts) or not.
+    clicks: Vec<(f64, bool)>,
+    bars: Vec<(f64, f64)>,
+    next: usize,
+    next_click: usize,
+    /// Where in the song (ms at the written tempo).
+    pos: f64,
+    end: f64,
+    playing: bool,
+    speed: f64,
+    volume: f32,
+    /// Tracks heard (by track index).
+    audible: Vec<bool>,
+    metronome: bool,
+    /// A loop: (from, to) ms.
+    looping: Option<(f64, f64)>,
+    /// Clicks still to come before playing starts (count-in), and ms to
+    /// the next.
+    count_in: Option<(u32, f64, f64)>,
+    count_in_on: bool,
+    /// Frames rendered but not yet sent out.
+    left: Vec<f32>,
+    right: Vec<f32>,
+    buffered: usize,
+}
+
+impl Engine {
+    fn all_off(&mut self) {
+        if let Some(s) = &mut self.synth {
+            s.note_off_all(false);
+            for ch in 0..16 {
+                s.process_midi_message(ch, 0xE0, 0, 64);
+            }
+        }
+    }
+
+    /// Sends what the song has set up to `pos` (programs, controllers),
+    /// without its notes: after a seek.
+    fn replay_setup(&mut self) {
+        let Some(s) = &mut self.synth else { return };
+        s.reset();
+        for e in self.events.iter().take(self.next) {
+            match e.msg {
+                Msg::Program { .. } | Msg::Control { .. } => {
+                    let (st, a, b) = e.msg.bytes();
+                    s.process_midi_message(
+                        (st & 0x0f) as i32,
+                        (st & 0xf0) as i32,
+                        a as i32,
+                        b as i32,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn seek(&mut self, ms: f64) {
+        self.all_off();
+        self.pos = ms.clamp(0.0, self.end.max(0.0));
+        self.next = self.events.partition_point(|e| e.ms < self.pos);
+        self.next_click = self.clicks.partition_point(|c| c.0 < self.pos);
+        self.replay_setup();
+    }
+
+    fn click(&mut self, accent: bool) {
+        if let Some(s) = &mut self.synth {
+            // Woodblocks on the drum channel.
+            let key = if accent { 76 } else { 77 };
+            s.note_on(9, key, if accent { 120 } else { 95 });
+        }
+    }
+
+    fn render(&mut self, frames: usize) {
+        let Some(_) = &self.synth else {
+            self.left[..frames].fill(0.0);
+            self.right[..frames].fill(0.0);
+            return;
+        };
+        let mut done = 0;
+        while done < frames {
+            let n = BLOCK.min(frames - done);
+            let step = n as f64 * 1000.0 / self.rate as f64;
+            if let Some((left, wait, every)) = self.count_in {
+                let wait = wait - step;
+                if wait <= 0.0 {
+                    if left == 0 {
+                        self.count_in = None;
+                        self.playing = true;
+                    } else {
+                        self.click(false);
+                        self.count_in = Some((left - 1, wait + every, every));
+                    }
+                } else {
+                    self.count_in = Some((left, wait, every));
+                }
+            } else if self.playing {
+                let to = self.pos + step * self.speed;
+                while self.next < self.events.len() && self.events[self.next].ms < to {
+                    let e = self.events[self.next];
+                    self.next += 1;
+                    let heard = self.audible.get(e.track).copied().unwrap_or(true);
+                    let (st, a, b) = e.msg.bytes();
+                    if !heard && matches!(e.msg, Msg::NoteOn { .. }) {
+                        continue;
+                    }
+                    if let Some(s) = &mut self.synth {
+                        s.process_midi_message(
+                            (st & 0x0f) as i32,
+                            (st & 0xf0) as i32,
+                            a as i32,
+                            b as i32,
+                        );
+                    }
+                }
+                while self.next_click < self.clicks.len() && self.clicks[self.next_click].0 < to {
+                    let (_, accent) = self.clicks[self.next_click];
+                    self.next_click += 1;
+                    if self.metronome {
+                        self.click(accent);
+                    }
+                }
+                self.pos = to;
+                if let Some((a, b)) = self.looping {
+                    if self.pos >= b {
+                        self.seek(a);
+                    }
+                } else if self.pos >= self.end + 1500.0 {
+                    self.playing = false;
+                    self.all_off();
+                    self.pos = self.end;
+                }
+            }
+            let s = self.synth.as_mut().unwrap();
+            s.render(
+                &mut self.left[done..done + n],
+                &mut self.right[done..done + n],
+            );
+            done += n;
+        }
+    }
+}
+
+/// What the interface sees of the player.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Status {
+    pub pos_ms: f64,
+    pub playing: bool,
+    pub counting_in: bool,
+}
+
+/// Plays the song.
+pub struct Player {
+    engine: Arc<Mutex<Engine>>,
+    pos: Arc<AtomicU64>,
+    playing: Arc<AtomicBool>,
+    _stream: Option<cpal::Stream>,
+    pub error: Option<String>,
+}
+
+// The stream is only touched from the thread that made the player; the
+// engine is behind a mutex.
+unsafe impl Send for Player {}
+
+impl Player {
+    /// Opens the sound output (or, failing that, a player that plays
+    /// nothing and says why).
+    pub fn new() -> Player {
+        let engine = Arc::new(Mutex::new(Engine {
+            synth: None,
+            font: None,
+            rate: 48_000,
+            events: Vec::new(),
+            clicks: Vec::new(),
+            bars: Vec::new(),
+            next: 0,
+            next_click: 0,
+            pos: 0.0,
+            end: 0.0,
+            playing: false,
+            speed: 1.0,
+            volume: 0.8,
+            audible: Vec::new(),
+            metronome: false,
+            looping: None,
+            count_in: None,
+            count_in_on: false,
+            left: vec![0.0; 8192],
+            right: vec![0.0; 8192],
+            buffered: 0,
+        }));
+        let pos = Arc::new(AtomicU64::new(0));
+        let playing = Arc::new(AtomicBool::new(false));
+        let (stream, error) = match open_stream(engine.clone(), pos.clone(), playing.clone()) {
+            Ok(s) => (Some(s), None),
+            Err(e) => {
+                log::warn!("no sound output: {e}");
+                (None, Some(format!("No sound output: {e}")))
+            }
+        };
+        Player {
+            engine,
+            pos,
+            playing,
+            _stream: stream,
+            error,
+        }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Engine) -> R) -> R {
+        let mut e = self.engine.lock().unwrap_or_else(|p| p.into_inner());
+        f(&mut e)
+    }
+
+    /// Plays through this SoundFont from now on.
+    pub fn set_soundfont(&self, font: Option<Arc<SoundFont>>) {
+        self.with(|e| {
+            e.font = font.clone();
+            e.synth = font.and_then(|f| {
+                let mut st = SynthesizerSettings::new(e.rate as i32);
+                st.maximum_polyphony = 128;
+                Synthesizer::new(&f, &st).ok()
+            });
+            e.replay_setup();
+        });
+    }
+
+    pub fn has_soundfont(&self) -> bool {
+        self.with(|e| e.synth.is_some())
+    }
+
+    /// Loads the song as played (keeping the place in it).
+    pub fn load(&self, perf: &Performance, beats: &[(f64, bool)]) {
+        self.with(|e| {
+            e.events = perf.events.clone();
+            e.clicks = beats.to_vec();
+            e.bars = perf.bars.iter().map(|b| (b.start_ms, b.end_ms)).collect();
+            e.end = perf.end_ms;
+            let pos = e.pos.min(e.end);
+            e.seek(pos);
+        });
+    }
+
+    pub fn play(&self) {
+        self.with(|e| {
+            if e.playing || e.count_in.is_some() {
+                return;
+            }
+            if e.pos >= e.end - 1.0 {
+                e.seek(0.0);
+            }
+            if e.count_in_on {
+                // A bar of clicks at the tempo where playing starts.
+                let (len, beats) = e
+                    .bars
+                    .iter()
+                    .find(|b| b.0 <= e.pos && e.pos < b.1)
+                    .map_or((2000.0, 4u32), |b| (b.1 - b.0, 4));
+                let every = len / beats as f64 / e.speed;
+                e.count_in = Some((beats, 0.0, every));
+            } else {
+                e.playing = true;
+            }
+        });
+    }
+
+    pub fn pause(&self) {
+        self.with(|e| {
+            e.playing = false;
+            e.count_in = None;
+            e.all_off();
+        });
+    }
+
+    pub fn toggle(&self) {
+        if self.status().playing || self.status().counting_in {
+            self.pause();
+        } else {
+            self.play();
+        }
+    }
+
+    pub fn stop(&self) {
+        self.with(|e| {
+            e.playing = false;
+            e.count_in = None;
+            e.seek(0.0);
+        });
+    }
+
+    pub fn seek(&self, ms: f64) {
+        self.with(|e| e.seek(ms));
+        self.pos.store(ms.max(0.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// The playing speed: 1 as written, 0.5 half as fast.
+    pub fn set_speed(&self, speed: f64) {
+        self.with(|e| e.speed = speed.clamp(0.1, 4.0));
+    }
+
+    pub fn set_volume(&self, v: f32) {
+        self.with(|e| e.volume = v.clamp(0.0, 1.5));
+    }
+
+    /// Which tracks are heard.
+    pub fn set_audible(&self, audible: Vec<bool>) {
+        self.with(|e| {
+            e.audible = audible;
+            if let Some(s) = &mut e.synth {
+                s.note_off_all(false);
+            }
+        });
+    }
+
+    pub fn set_metronome(&self, on: bool) {
+        self.with(|e| e.metronome = on);
+    }
+
+    pub fn set_count_in(&self, on: bool) {
+        self.with(|e| e.count_in_on = on);
+    }
+
+    /// Plays from `from` to `to` (ms) over and over; None plays on.
+    pub fn set_loop(&self, range: Option<(f64, f64)>) {
+        self.with(|e| {
+            e.looping = range.filter(|r| r.1 > r.0 + 10.0);
+            if let Some((a, b)) = e.looping {
+                if e.pos < a || e.pos >= b {
+                    e.seek(a);
+                }
+            }
+        });
+    }
+
+    /// Plays one note at once (a note typed, so it can be heard).
+    pub fn audition(&self, channel: u8, program: u8, key: u8, drums: bool) {
+        self.with(|e| {
+            if e.playing {
+                return;
+            }
+            if let Some(s) = &mut e.synth {
+                let ch = if drums { 9 } else { channel.min(15) as i32 };
+                if !drums {
+                    s.process_midi_message(ch, 0xC0, program as i32, 0);
+                }
+                s.note_off(ch, key as i32);
+                s.note_on(ch, key as i32, 100);
+            }
+        });
+    }
+
+    pub fn status(&self) -> Status {
+        let (pos, playing, counting) = self.with(|e| (e.pos, e.playing, e.count_in.is_some()));
+        self.pos.store(pos.to_bits(), Ordering::Relaxed);
+        self.playing.store(playing, Ordering::Relaxed);
+        Status {
+            pos_ms: pos,
+            playing,
+            counting_in: counting,
+        }
+    }
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Player::new()
+    }
+}
+
+/// Loads a SoundFont (SF2).
+pub fn load_soundfont(path: &std::path::Path) -> Result<Arc<SoundFont>> {
+    let f = std::fs::File::open(path).map_err(|e| anyhow!("can't open {}: {e}", path.display()))?;
+    let mut r = std::io::BufReader::new(f);
+    let font = SoundFont::new(&mut r)
+        .map_err(|e| anyhow!("{} is not a usable SoundFont: {e:?}", path.display()))?;
+    Ok(Arc::new(font))
+}
+
+/// Loads a SoundFont from its bytes (Android hands over files that way).
+pub fn soundfont_from_bytes(data: &[u8]) -> Result<Arc<SoundFont>> {
+    let mut r = std::io::Cursor::new(data);
+    let font = SoundFont::new(&mut r).map_err(|e| anyhow!("not a usable SoundFont: {e:?}"))?;
+    Ok(Arc::new(font))
+}
+
+fn open_stream(
+    engine: Arc<Mutex<Engine>>,
+    _pos: Arc<AtomicU64>,
+    _playing: Arc<AtomicBool>,
+) -> Result<cpal::Stream> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| anyhow!("no output device"))?;
+    let config = device.default_output_config()?;
+    let rate = config.sample_rate().0;
+    let channels = config.channels() as usize;
+    {
+        let mut e = engine.lock().unwrap();
+        e.rate = rate;
+    }
+    let err = |e| log::warn!("sound output: {e}");
+    // Renders `frames` frames, handing each (frame, left, right) to `out`.
+    let fill = move |out: &mut dyn FnMut(usize, f32, f32), frames: usize| {
+        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
+        const CHUNK: usize = 1024;
+        let mut done = 0;
+        while done < frames {
+            if e.buffered == 0 {
+                e.render(CHUNK);
+                e.buffered = CHUNK;
+            }
+            let start = CHUNK - e.buffered;
+            let take = e.buffered.min(frames - done);
+            let vol = e.volume;
+            for i in 0..take {
+                out(done + i, e.left[start + i] * vol, e.right[start + i] * vol);
+            }
+            e.buffered -= take;
+            done += take;
+        }
+    };
+    let stream = match config.sample_format() {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            &config.into(),
+            move |data: &mut [f32], _| {
+                let frames = data.len() / channels;
+                data.fill(0.0);
+                fill(
+                    &mut |i, l, r| {
+                        data[i * channels] = l;
+                        if channels > 1 {
+                            data[i * channels + 1] = r;
+                        }
+                    },
+                    frames,
+                );
+            },
+            err,
+            None,
+        )?,
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            &config.into(),
+            move |data: &mut [i16], _| {
+                let frames = data.len() / channels;
+                data.fill(0);
+                let q = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
+                fill(
+                    &mut |i, l, r| {
+                        data[i * channels] = q(l);
+                        if channels > 1 {
+                            data[i * channels + 1] = q(r);
+                        }
+                    },
+                    frames,
+                );
+            },
+            err,
+            None,
+        )?,
+        f => return Err(anyhow!("unsupported sample format {f:?}")),
+    };
+    stream.play()?;
+    Ok(stream)
+}
+
+/// The metronome's clicks for a performance: each beat of each bar as
+/// played, the first of each bar accented.
+pub fn clicks(doc: &tablature::doc::Document, perf: &Performance) -> Vec<(f64, bool)> {
+    let mut out = Vec::new();
+    for b in &perf.bars {
+        let sig = doc.measures[b.measure].sig;
+        let n = tablature::meter::beats_in(sig).max(1);
+        for k in 0..n {
+            out.push((
+                b.start_ms + (b.end_ms - b.start_ms) * k as f64 / n as f64,
+                k == 0,
+            ));
+        }
+    }
+    out
+}

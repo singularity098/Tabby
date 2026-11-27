@@ -1,0 +1,197 @@
+//! What Tabby remembers between runs: the theme, the SoundFont, the
+//! playback options and the files opened lately. Kept as JSON in the
+//! user's config folder (`~/.config/tabby/settings.json` on Linux, or
+//! under `TABBY_HOME` when it is set).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// The theme's name (Chippy's themes: "Iris", "Ember"...).
+    pub theme: String,
+    /// A folder of SF2 SoundFonts, and the file name of the one in use.
+    pub soundfont_dir: Option<PathBuf>,
+    pub soundfont: Option<String>,
+    pub volume: f32,
+    pub metronome: bool,
+    pub count_in: bool,
+    /// Notes typed are heard.
+    pub audition: bool,
+    /// Files opened lately, newest first.
+    pub recent: Vec<PathBuf>,
+    /// The folder the file dialogs start in.
+    pub last_dir: Option<PathBuf>,
+    pub fullscreen: bool,
+    /// How much bigger than the system's size things are drawn.
+    pub zoom: f32,
+    /// Linux: Wayland itself rather than XWayland.
+    pub native_wayland: bool,
+    /// The tab's zoom (string spacing and beat widths).
+    pub tab_scale: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: "Iris".into(),
+            soundfont_dir: None,
+            soundfont: None,
+            volume: 0.8,
+            metronome: false,
+            count_in: false,
+            audition: true,
+            recent: Vec::new(),
+            last_dir: None,
+            fullscreen: false,
+            zoom: 1.0,
+            native_wayland: false,
+            tab_scale: 1.0,
+        }
+    }
+}
+
+/// The folder settings are kept in.
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(h) = std::env::var_os("TABBY_HOME") {
+        return Some(PathBuf::from(h));
+    }
+    // Windows' portable zip: a folder beside tabby.exe.
+    if cfg!(windows) {
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf))
+        {
+            let p = dir.join("tabby-settings");
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    directories::ProjectDirs::from("", "", "tabby").map(|d| d.config_dir().to_path_buf())
+}
+
+impl Settings {
+    pub fn path() -> Option<PathBuf> {
+        config_dir().map(|d| d.join("settings.json"))
+    }
+
+    pub fn load() -> Settings {
+        Self::path().map_or_else(Settings::default, |p| Self::load_from(&p))
+    }
+
+    pub fn load_from(p: &Path) -> Settings {
+        std::fs::read(p)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        if let Some(p) = Self::path() {
+            self.save_to(&p);
+        }
+    }
+
+    pub fn save_to(&self, p: &Path) {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match serde_json::to_vec_pretty(self) {
+            Ok(b) => {
+                if let Err(e) = std::fs::write(p, b) {
+                    log::warn!("can't save settings: {e}");
+                }
+            }
+            Err(e) => log::warn!("can't save settings: {e}"),
+        }
+    }
+
+    /// Puts a file at the top of the recent ones.
+    pub fn add_recent(&mut self, p: &Path) {
+        self.recent.retain(|r| r != p);
+        self.recent.insert(0, p.to_path_buf());
+        self.recent.truncate(12);
+        if let Some(d) = p.parent() {
+            self.last_dir = Some(d.to_path_buf());
+        }
+    }
+
+    /// The SoundFonts to choose from: those in the chosen folder, else
+    /// those found where Linux distributions put them.
+    pub fn soundfonts(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(d) = &self.soundfont_dir {
+            dirs.push(d.clone());
+        } else {
+            for d in [
+                "/usr/share/sounds/sf2",
+                "/usr/share/soundfonts",
+                "/usr/share/sounds/sf3",
+                "/usr/local/share/soundfonts",
+            ] {
+                dirs.push(PathBuf::from(d));
+            }
+            if let Some(h) = std::env::var_os("HOME") {
+                dirs.push(PathBuf::from(h).join(".local/share/soundfonts"));
+            }
+        }
+        let mut out = Vec::new();
+        for d in dirs {
+            if let Ok(rd) = std::fs::read_dir(&d) {
+                let mut found: Vec<PathBuf> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sf2")))
+                    .collect();
+                found.sort();
+                out.extend(found);
+            }
+        }
+        out
+    }
+
+    /// The SoundFont to play with: the one chosen, else the first found.
+    pub fn soundfont_path(&self) -> Option<PathBuf> {
+        let all = self.soundfonts();
+        if let Some(name) = &self.soundfont {
+            if let Some(p) = all
+                .iter()
+                .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == *name))
+            {
+                return Some(p.clone());
+            }
+            let p = PathBuf::from(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        all.into_iter().next()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        let mut s = Settings {
+            theme: "Ember".into(),
+            ..Default::default()
+        };
+        s.add_recent(Path::new("/tmp/a.gp5"));
+        s.save_to(&p);
+        let back = Settings::load_from(&p);
+        assert_eq!(back, s);
+        assert_eq!(back.last_dir.as_deref(), Some(Path::new("/tmp")));
+        // Unknown or missing fields don't stop it loading.
+        std::fs::write(&p, br#"{"theme":"Abyss","whatever":1}"#).unwrap();
+        assert_eq!(Settings::load_from(&p).theme, "Abyss");
+        assert_eq!(Settings::load_from(&p).volume, 0.8);
+    }
+}

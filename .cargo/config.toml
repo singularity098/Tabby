@@ -1,0 +1,9 @@
+[net]
+# Fetches Chippy (and its submodules) with git itself.
+git-fetch-with-cli = true
+
+[env]
+# Windows builds (MinGW-w64): the cc crate would link libstdc++ for
+# Chippy's emulators as a DLL that Windows does not have; crates/tabby's
+# build.rs links it into tabby.exe instead.
+CXXSTDLIB_x86_64_pc_windows_gnu = ""
