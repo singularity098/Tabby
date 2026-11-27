@@ -1,0 +1,94 @@
+name: Windows
+
+# Builds Tabby for Windows (x86_64) on every push: a portable zip, kept as
+# a workflow artifact on the run's page; a v* tag also attaches it to the
+# GitHub release.
+#
+# tabby.exe is cross-compiled on Linux with MinGW-w64, which builds
+# Chippy's emulators (for importing chiptunes) much as on Linux; the C++
+# runtime is linked into it, so it needs only DLLs every Windows has. It is
+# then started on a Windows runner to check that it runs.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      name: ${{ steps.package.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config mingw-w64 zip
+          # The POSIX-threads compilers: the emulators' C++ uses std::thread.
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-mingw
+      - name: Build
+        # femtovg (OpenGL) draws the window: Skia has no prebuilt library
+        # for MinGW.
+        env:
+          LIBOPUS_NO_PKG: "1"
+          LIBOPUS_STATIC: "1"
+        run: cargo build --release --locked -p tabby --target x86_64-pc-windows-gnu --no-default-features --features import
+      - name: Check the DLLs it needs
+        run: |
+          x86_64-w64-mingw32-objdump -p target/x86_64-pc-windows-gnu/release/tabby.exe \
+            | sed -n 's/.*DLL Name: //p' | sort -u | tee needed.txt
+          if grep -Ei '^(lib|opus)' needed.txt; then
+            echo "::error::tabby.exe needs DLLs that are not part of Windows (above)"
+            exit 1
+          fi
+      - name: Package
+        id: package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-$(git rev-parse --short HEAD)"
+          fi
+          name="Tabby-${version}-windows-x86_64"
+          mkdir -p "dist/$name/tabby-settings"
+          cp target/x86_64-pc-windows-gnu/release/tabby.exe "dist/$name/"
+          cp README.md LICENSE "dist/$name/"
+          cp packaging/windows/portable-settings.txt "dist/$name/tabby-settings/README.txt"
+          (cd dist && zip -qr "$name.zip" "$name")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/${{ steps.package.outputs.name }}/
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/${{ steps.package.outputs.name }}.zip
+
+  run:
+    # Starts it on Windows: --version prints and exits.
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: tabby
+      - name: Run
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath tabby\tabby.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "tabby.exe exited with $($p.ExitCode)" }

@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang pkg-config libasound2-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libfontconfig-dev zlib1g-dev timgm6mb-soundfont
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Test
+        env:
+          # The opus crate (in Chippy's engine): libopus from its source.
+          LIBOPUS_NO_PKG: "1"
+          LIBOPUS_STATIC: "1"
+        run: cargo test --workspace --locked
+      - name: Clippy
+        env:
+          LIBOPUS_NO_PKG: "1"
+          LIBOPUS_STATIC: "1"
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
