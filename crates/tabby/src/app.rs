@@ -15,8 +15,8 @@ use tabby_core::tablature::doc::{self as tdoc, Duration, DYNAMICS};
 use tabby_core::{Editor, Effect, Session, GM_PROGRAMS, TUNINGS};
 
 use crate::{
-    Edit, EffectItem, EffectRow, Files, MainWindow, Prefs, RowItem, Theme, TrackItem, Tracks,
-    Transport,
+    Browser, Crumb, Edit, EffectItem, EffectRow, FileItem, Files, FxGroupItem, LibDir, MainWindow,
+    Prefs, RowItem, Theme, TrackItem, Tracks, Transport,
 };
 
 fn ss(s: impl AsRef<str>) -> SharedString {
@@ -50,9 +50,14 @@ macro_rules! on {
 use tabby_core::actions::SIGNATURES;
 
 const ZOOMS: [f32; 10] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0];
-const TAB_SIZES: [f32; 7] = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75];
+const TAB_SIZES: [f32; 13] = [
+    0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6, 1.8, 2.0, 2.5,
+];
 
-use tabby_core::view::{drum_name, track_detail, BEAT_EFFECTS, NOTE_EFFECTS};
+use tabby_core::view::{
+    drum_name, track_detail, FxGroup, BEAT_EFFECTS, BEAT_TOGGLES, FX_GROUPS, FX_TOGGLES,
+    NOTE_EFFECTS,
+};
 
 thread_local! {
     /// The app, for work finished on other threads.
@@ -64,8 +69,16 @@ pub struct App {
     s: Session,
     width: f32,
     layout: Layout,
-    /// What the layout was made for: (generation, width, track, selection, scale).
-    laid: (u64, i32, usize, Option<(usize, usize)>, i32),
+    /// What the layout was made for: (generation, width, track, selection,
+    /// scale, view).
+    laid: (u64, i32, usize, Option<(usize, usize)>, i32, u8),
+    /// The file browser: the folder shown and what's in it.
+    browser_dir: Option<PathBuf>,
+    /// The scale the tab is drawn at (the zoom, and pages fitted to the
+    /// view's width).
+    scale: f32,
+    entries: Vec<files::Entry>,
+    shown: Vec<usize>,
     rows: Rc<VecModel<RowItem>>,
     pending_tunes: Option<(PathBuf, Vec<Tune>)>,
     toast_until: Option<Instant>,
@@ -88,7 +101,11 @@ impl App {
             s: Session::new(settings),
             width: 900.0,
             layout: Layout::default(),
-            laid: (0, 0, 0, None, 0),
+            laid: (0, 0, 0, None, 0, 0),
+            browser_dir: None,
+            scale: 1.0,
+            entries: Vec::new(),
+            shown: Vec::new(),
             rows: Rc::new(VecModel::default()),
             pending_tunes: None,
             toast_until: None,
@@ -281,6 +298,26 @@ impl App {
         on!(app, e, on_append_bar, |a| a.s.editor.append_bar());
         on!(app, e, on_delete_bars, |a| a.s.editor.delete_bars());
         on!(app, e, on_clear_bars, |a| a.s.editor.clear_bars());
+        on!(app, e, on_pick_fx, |a, id: SharedString, i: i32| {
+            if let Some(g) = FxGroup::by_id(&id) {
+                g.pick(&mut a.s.editor, i.max(0) as usize);
+            }
+        });
+        on!(app, e, on_set_view_mode, |a, i: i32| {
+            a.s.settings.page_view = i == 0;
+            a.s.settings.save();
+        });
+        on!(app, e, on_set_notation, |a, i: i32| {
+            let (staff, tab) = match i {
+                1 => (false, true),
+                2 => (true, false),
+                _ => (true, true),
+            };
+            a.s.settings.show_staff = staff;
+            a.s.settings.show_tab = tab;
+            a.s.settings.save();
+        });
+        on!(app, e, on_zoom_tab, |a, d: i32| a.zoom_tab(d));
 
         let t = ui.global::<Tracks>();
         on!(app, t, on_select, |a, i: i32| a
@@ -369,6 +406,14 @@ impl App {
             tabby_core::session::SPEEDS[i.clamp(0, 10) as usize]
         ));
         on!(app, p, on_step_speed, |a, d: i32| a.s.step_speed(d > 0));
+        on!(app, p, on_reset_speed, |a| a.s.set_speed(1.0));
+        on!(app, p, on_pick_soundfont, |a, i: i32| {
+            if let Some(p) = a.s.settings.soundfonts().get(i as usize).cloned() {
+                a.s.choose_soundfont(&p);
+            }
+        });
+        on!(app, p, on_choose_soundfont_dir, |a| a
+            .choose_soundfont_dir());
         on!(app, p, on_toggle_loop, |a| {
             let on = !a.s.looping;
             a.s.set_looping(on);
@@ -409,6 +454,7 @@ impl App {
         on!(app, f, on_save, |a| a.save());
         on!(app, f, on_save_as, |a| a.save_as());
         on!(app, f, on_export_text, |a| a.save_as());
+        on!(app, f, on_print, |a| a.print());
         on!(app, f, on_open_recent, |a, i: i32| {
             if let Some(p) = a.s.settings.recent.get(i as usize).cloned() {
                 if a.confirm_discard() {
@@ -446,17 +492,11 @@ impl App {
                 a.s.settings.save();
             }
         });
-        on!(app, pr, on_choose_soundfont_dir, |a| {
-            let mut d = rfd::FileDialog::new().set_title("A folder of SoundFonts (SF2)");
-            if let Some(cur) = &a.s.settings.soundfont_dir {
-                d = d.set_directory(cur);
-            }
-            if let Some(dir) = d.pick_folder() {
-                a.s.settings.soundfont_dir = Some(dir);
-                a.s.settings.soundfont = None;
-                a.s.settings.save();
-                a.s.load_soundfont();
-            }
+        on!(app, pr, on_choose_soundfont_dir, |a| a
+            .choose_soundfont_dir());
+        on!(app, pr, on_set_paper, |a, i: i32| {
+            a.s.settings.paper = if i == 1 { "Letter" } else { "A4" }.into();
+            a.s.settings.save();
         });
         on!(app, pr, on_choose_soundfont_file, |a| {
             if let Some(p) = rfd::FileDialog::new()
@@ -539,6 +579,58 @@ impl App {
             a.s.settings.save();
         });
         on!(app, ui, on_zoom_by, |a, d: i32| a.zoom_by(d));
+
+        let b = ui.global::<Browser>();
+        on!(app, b, on_activate, |a, i: i32| a.browser_activate(i));
+        on!(app, b, on_up, |a| {
+            if let Some(p) = a
+                .browser_dir
+                .as_ref()
+                .and_then(|d| d.parent())
+                .map(Path::to_path_buf)
+            {
+                a.browser_go(Some(p));
+            }
+        });
+        on!(app, b, on_refresh, |a| {
+            let d = a.browser_dir.clone();
+            a.browser_go(d);
+        });
+        on!(app, b, on_go, |a, p: SharedString| a
+            .browser_go(Some(PathBuf::from(p.as_str()))));
+        on!(app, b, on_go_dir, |a, i: i32| {
+            if let Some(d) = a.s.settings.library.get(i as usize).cloned() {
+                a.browser_go(Some(d));
+            }
+        });
+        on!(app, b, on_add_dir, |a| {
+            let mut d =
+                rfd::FileDialog::new().set_title("A folder of tab files, MIDI files or chiptunes");
+            if let Some(dir) = a.browser_dir.clone().or_else(|| a.start_dir()) {
+                d = d.set_directory(dir);
+            }
+            if let Some(dir) = d.pick_folder() {
+                if !a.s.settings.library.contains(&dir) {
+                    a.s.settings.library.push(dir.clone());
+                }
+                a.s.settings.save();
+                a.browser_go(Some(dir));
+            }
+        });
+        on!(app, b, on_remove_dir, |a, i: i32| {
+            if (i as usize) < a.s.settings.library.len() {
+                a.s.settings.library.remove(i as usize);
+                a.s.settings.save();
+                a.sync_browser();
+            }
+        });
+        on!(app, b, on_set_filter, |a, _t: SharedString| a
+            .filter_browser());
+        on!(app, b, on_set_open, |a, open: bool| {
+            a.s.settings.browser_open = open;
+            a.s.settings.save();
+            a.ui().global::<Browser>().set_open(open);
+        });
     }
 
     fn with_winit(&self, f: impl FnOnce(&slint::winit_030::winit::window::Window)) {
@@ -647,7 +739,11 @@ impl App {
         ));
         ui.global::<Prefs>()
             .set_themes(ui.global::<Theme>().get_names());
+        ui.global::<Browser>()
+            .set_open(self.s.settings.browser_open);
         self.apply_zoom();
+        let dir = self.s.settings.browser_dir.clone();
+        self.browser_go(dir);
     }
 
     // ------------------------------------------------------------- files
@@ -827,11 +923,27 @@ impl App {
             .add_filter("MusicXML", &["musicxml"])
             .add_filter("Compressed MusicXML", &["mxl"])
             .add_filter("MIDI file", &["mid"])
-            .add_filter("Text tab", &["txt"]);
+            .add_filter("Text tab", &["txt"])
+            .add_filter("PDF (the pages, to print)", &["pdf"]);
         if let Some(dir) = self.start_dir() {
             d = d.set_directory(dir);
         }
         if let Some(p) = d.save_file() {
+            if tabby_core::tablature::doc::extension(&p.to_string_lossy()) == "pdf" {
+                match self.write_pdf(&p) {
+                    Ok(()) => self.toast(
+                        &format!(
+                            "Exported {}",
+                            p.file_name()
+                                .map(|n| n.to_string_lossy())
+                                .unwrap_or_default()
+                        ),
+                        false,
+                    ),
+                    Err(e) => self.toast(&e.to_string(), true),
+                }
+                return;
+            }
             match self.s.save_as(&p) {
                 Ok(()) => {
                     let kind = files::kind(&p);
@@ -854,15 +966,220 @@ impl App {
         }
     }
 
+    /// The cursor's track on pages, as a PDF.
+    fn write_pdf(&self, p: &Path) -> anyhow::Result<()> {
+        let st = &self.s.settings;
+        let e = &self.s.editor;
+        let sheets = tabby_core::print::sheets(
+            &e.doc,
+            e.cursor.track,
+            st.page(),
+            st.show_staff,
+            st.show_tab || !st.show_staff,
+        );
+        let bytes = tabby_core::print::pdf(&sheets, &e.doc.info.title);
+        std::fs::write(p, bytes)
+            .map_err(|err| anyhow::anyhow!("can't write {}: {err}", p.display()))
+    }
+
+    /// Prints: the pages as a PDF, opened in the system's viewer to print.
+    fn print(&mut self) {
+        let dir = std::env::temp_dir().join("tabby-print");
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join(self.s.suggested_name("pdf"));
+        if let Err(e) = self.write_pdf(&p) {
+            self.toast(&e.to_string(), true);
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        let r = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("start")
+            .arg("")
+            .arg(&p)
+            .spawn();
+        #[cfg(target_os = "macos")]
+        let r = std::process::Command::new("open").arg(&p).spawn();
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let r = std::process::Command::new("xdg-open").arg(&p).spawn();
+        match r {
+            Ok(_) => self.toast("Opened the pages to print", false),
+            Err(_) => self.toast(&format!("The pages are in {}", p.display()), false),
+        }
+    }
+
+    fn choose_soundfont_dir(&mut self) {
+        let mut d = rfd::FileDialog::new().set_title("A folder of SoundFonts (SF2)");
+        if let Some(cur) = &self.s.settings.soundfont_dir {
+            d = d.set_directory(cur);
+        }
+        if let Some(dir) = d.pick_folder() {
+            self.s.settings.soundfont_dir = Some(dir);
+            self.s.settings.soundfont = None;
+            self.s.settings.save();
+            self.s.load_soundfont();
+        }
+    }
+
+    // ------------------------------------------------------- file browser
+
+    /// Shows a folder in the file browser (none: the first added, or home).
+    fn browser_go(&mut self, dir: Option<PathBuf>) {
+        let dir = dir
+            .filter(|d| d.is_dir())
+            .or_else(|| {
+                self.s
+                    .settings
+                    .library
+                    .first()
+                    .cloned()
+                    .filter(|d| d.is_dir())
+            })
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        let Some(dir) = dir else { return };
+        let ui = self.ui();
+        let b = ui.global::<Browser>();
+        match files::list_dir(&dir) {
+            Ok(v) => {
+                self.entries = v;
+                b.set_status(SharedString::new());
+            }
+            Err(e) => {
+                self.entries.clear();
+                b.set_status(ss(e.to_string()));
+            }
+        }
+        if self.browser_dir.as_ref() != Some(&dir) {
+            b.set_serial(b.get_serial() + 1);
+            b.set_selected(-1);
+            b.set_filter(SharedString::new());
+        }
+        self.s.settings.browser_dir = Some(dir.clone());
+        self.browser_dir = Some(dir);
+        self.filter_browser();
+        self.sync_browser();
+    }
+
+    /// The entries the filter lets through.
+    fn filter_browser(&mut self) {
+        let ui = self.ui();
+        let b = ui.global::<Browser>();
+        let f = b.get_filter().to_lowercase();
+        self.shown = (0..self.entries.len())
+            .filter(|&i| f.is_empty() || self.entries[i].name.to_lowercase().contains(&f))
+            .collect();
+        let open = self.s.path.as_ref().or(self.s.imported_from.as_ref());
+        let items: Vec<FileItem> = self
+            .shown
+            .iter()
+            .map(|&i| {
+                let e = &self.entries[i];
+                FileItem {
+                    name: ss(&e.name),
+                    kind: if e.dir {
+                        0
+                    } else if e.kind == Kind::Import {
+                        2
+                    } else {
+                        1
+                    },
+                    current: open == Some(&e.path),
+                }
+            })
+            .collect();
+        if b.get_selected() >= items.len() as i32 {
+            b.set_selected(-1);
+        }
+        let (dirs, tabs) = (
+            self.entries.iter().filter(|e| e.dir).count(),
+            self.entries.iter().filter(|e| !e.dir).count(),
+        );
+        if b.get_status().is_empty() || !self.entries.is_empty() {
+            b.set_status(ss(format!(
+                "{dirs} folder{}, {tabs} file{}",
+                if dirs == 1 { "" } else { "s" },
+                if tabs == 1 { "" } else { "s" }
+            )));
+        }
+        b.set_items(ModelRc::new(VecModel::from(items)));
+    }
+
+    /// The browser's folders and path.
+    fn sync_browser(&mut self) {
+        let ui = self.ui();
+        let b = ui.global::<Browser>();
+        let cur = self.browser_dir.clone().unwrap_or_default();
+        let dirs: Vec<LibDir> = self
+            .s
+            .settings
+            .library
+            .iter()
+            .map(|d| LibDir {
+                label: ss(d
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| d.to_string_lossy().into_owned())),
+                path: ss(d.to_string_lossy()),
+                current: cur.starts_with(d),
+            })
+            .collect();
+        b.set_dirs(ModelRc::new(VecModel::from(dirs)));
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut crumbs = Vec::new();
+        let mut p = Some(cur.as_path());
+        while let Some(d) = p {
+            let label = if Some(d) == home.as_deref() {
+                "~".to_string()
+            } else {
+                d.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| d.to_string_lossy().into_owned())
+            };
+            crumbs.push(Crumb {
+                label: ss(label),
+                path: ss(d.to_string_lossy()),
+            });
+            if Some(d) == home.as_deref() {
+                break;
+            }
+            p = d.parent();
+        }
+        crumbs.reverse();
+        b.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
+        b.set_path(ss(cur.to_string_lossy()));
+        b.set_can_up(cur.parent().is_some());
+    }
+
+    /// A double-click in the browser: into a folder, open a tab file,
+    /// import anything else.
+    fn browser_activate(&mut self, i: i32) {
+        let Some(e) = self
+            .shown
+            .get(i as usize)
+            .and_then(|&k| self.entries.get(k))
+            .cloned()
+        else {
+            return;
+        };
+        if e.dir {
+            self.browser_go(Some(e.path));
+        } else if self.confirm_discard() {
+            self.open_path(&e.path);
+            self.filter_browser();
+        }
+    }
+
     // ------------------------------------------------------------ editing
 
     fn click(&mut self, x: f32, y: f32, shift: bool) {
         let voice = self.s.editor.cursor.voice;
-        if let Some((m, v, b, s)) = layout::hit(&self.layout, x, y, voice) {
+        let k = self.scale;
+        if let Some((m, v, b, s)) = layout::hit(&self.layout, x / k, y / k, voice) {
             if shift {
                 self.s.editor.select_to(m);
             } else {
                 self.s.editor.selection = None;
+                let s = s.unwrap_or(self.s.editor.cursor.string);
                 self.s.editor.go(m, v, b, s);
             }
             if !self.s.player.status().playing {
@@ -1046,40 +1363,102 @@ impl App {
 
     // ------------------------------------------------------------- syncing
 
+    /// The tab's zoom.
+    fn tab_scale(&self) -> f32 {
+        let z = self.s.settings.tab_scale;
+        if z.is_finite() {
+            z.clamp(TAB_SIZES[0], TAB_SIZES[TAB_SIZES.len() - 1])
+        } else {
+            1.0
+        }
+    }
+
+    fn zoom_tab(&mut self, d: i32) {
+        let z = self.tab_scale();
+        let i = TAB_SIZES
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (a.1 - z).abs().total_cmp(&(b.1 - z).abs()))
+            .map_or(5, |(i, _)| i) as i32;
+        let next = TAB_SIZES[(i + d.signum()).clamp(0, TAB_SIZES.len() as i32 - 1) as usize];
+        if next != z {
+            self.s.settings.tab_scale = next;
+            self.s.settings.save();
+            self.toast(&format!("Tab zoom {}%", (next * 100.0).round()), false);
+        }
+    }
+
     /// Lays the tab out again if anything it depends on changed.
     fn relayout(&mut self) {
         let e = &self.s.editor;
-        let scale = self.s.settings.tab_scale.clamp(0.6, 2.0);
+        let st = &self.s.settings;
+        let scale = self.tab_scale();
+        let view = st.page_view as u8
+            | (st.show_staff as u8) << 1
+            | (st.show_tab as u8) << 2
+            | ((st.page() == layout::Page::LETTER) as u8) << 3;
         let key = (
             e.generation,
             self.width.round() as i32,
             e.cursor.track,
             e.selection.map(|(a, b)| (a.min(b), a.max(b))),
             (scale * 100.0) as i32,
+            view,
         );
         if key == self.laid {
             return;
         }
         self.laid = key;
+        let page = st.page_view.then(|| st.page());
+        // Pages are fitted to the view's width at 100%.
+        let fit = page.map_or(1.0, |p| ((self.width - 24.0) / p.w).clamp(0.3, 1.0));
+        let scale = scale * fit;
+        self.scale = scale;
         let style = Style {
-            gap: 15.0 * scale,
-            unit: 15.0 * scale,
+            gap: 15.0,
+            unit: 15.0,
             above: 76.0,
             below: 42.0,
             label: 24.0,
             digit: 8.0,
+            staff: st.show_staff,
+            tab: st.show_tab || !st.show_staff,
+            sp: 8.0,
+            page,
         };
-        self.layout = layout::layout(&e.doc, e.cursor.track, self.width, style, e.selection);
-        let rows = crate::draw::rows(&self.layout);
+        self.layout = layout::layout(
+            &e.doc,
+            e.cursor.track,
+            self.width / scale,
+            style,
+            e.selection,
+        );
+        let rows = crate::draw::rows(&self.layout, scale);
         self.rows.set_vec(rows);
+        let l = &self.layout;
         let ui = self.ui();
         let g = ui.global::<Edit>();
-        g.set_string_names(strings_model(self.layout.string_names.clone()));
-        g.set_gap(self.layout.style.gap);
-        g.set_above(self.layout.style.above);
-        g.set_label(self.layout.style.label);
-        g.set_content_height(self.layout.height);
-        g.set_row_height(self.layout.rows.first().map_or(120.0, |r| r.height));
+        g.set_scale(scale);
+        g.set_page_mode(page.is_some());
+        g.set_page_width(page.map_or(0.0, |p| p.w * scale));
+        g.set_show_staff(l.style.staff);
+        g.set_show_tab(l.style.tab);
+        g.set_view_top(l.style.top * scale);
+        g.set_view_bottom(l.style.bottom * scale);
+        g.set_left(l.style.left * scale);
+        g.set_sp(l.style.sp * scale);
+        g.set_view_mode(if st.page_view { 0 } else { 1 });
+        g.set_notation(match (st.show_staff, st.show_tab) {
+            (true, true) => 0,
+            (false, _) => 1,
+            (true, false) => 2,
+        });
+        g.set_string_names(strings_model(l.string_names.clone()));
+        g.set_gap(l.style.gap * scale);
+        g.set_above(l.style.above * scale);
+        g.set_label(l.style.label * scale);
+        g.set_content_height(l.height * scale);
+        g.set_row_height(l.rows.first().map_or(120.0, |r| r.height) * scale);
     }
 
     /// Puts everything the window shows in step with the session.
@@ -1100,10 +1479,12 @@ impl App {
         let c = self.s.editor.cursor;
         let ui = self.ui();
         let g = ui.global::<Edit>();
+        let k = self.scale;
         if let Some((row, x, w)) = layout::find_beat(&self.layout, c.measure, c.voice, c.beat) {
             g.set_cursor_row(row as i32);
-            g.set_cursor_x(x);
-            g.set_cursor_w(w.max(18.0));
+            g.set_cursor_x(x * k);
+            g.set_cursor_w(w.max(18.0) * k);
+            g.set_cursor_row_y(self.layout.rows[row].y * k);
         }
         g.set_cursor_string(c.string as i32);
         let now = (c.track, c.measure, c.beat, c.voice);
@@ -1195,6 +1576,38 @@ impl App {
         };
         g.set_note_effects(rows(&NOTE_EFFECTS));
         g.set_beat_effects(rows(&BEAT_EFFECTS));
+        let toggles = |list: &[(Effect, &str)]| -> ModelRc<EffectItem> {
+            let items: Vec<EffectItem> = list
+                .iter()
+                .map(|(fx, short)| {
+                    let (name, key) = fx.label();
+                    EffectItem {
+                        id: ss(fx.id()),
+                        label: ss(*short),
+                        name: ss(if key.is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{name} ({key})")
+                        }),
+                        on: e.is_on(*fx),
+                    }
+                })
+                .collect();
+            ModelRc::new(VecModel::from(items))
+        };
+        g.set_fx_toggles(toggles(&FX_TOGGLES));
+        g.set_beat_toggles(toggles(&BEAT_TOGGLES));
+        let groups: Vec<FxGroupItem> = FX_GROUPS
+            .iter()
+            .map(|fg| FxGroupItem {
+                id: ss(fg.id),
+                label: ss(fg.label),
+                items: strings_model(fg.names()),
+                current: fg.current(e) as i32,
+                beat: fg.beat,
+            })
+            .collect();
+        g.set_fx_groups(ModelRc::new(VecModel::from(groups)));
         g.set_beat_text(ss(beat.and_then(|b| b.text.clone()).unwrap_or_default()));
         g.set_can_undo(e.can_undo());
         g.set_can_redo(e.can_redo());
@@ -1328,6 +1741,15 @@ impl App {
         p.set_has_soundfont(self.s.player.has_soundfont());
         p.set_soundfont(ss(&self.s.soundfont_name));
         p.set_volume(self.s.settings.volume);
+        let fonts = self.s.settings.soundfonts();
+        let cur = self.s.settings.soundfont_path();
+        p.set_soundfonts(strings_model(
+            fonts.iter().map(|f| files::stem(f)).collect(),
+        ));
+        p.set_soundfont_index(
+            cur.and_then(|c| fonts.iter().position(|f| *f == c))
+                .map_or(-1, |i| i as i32),
+        );
     }
 
     fn sync_prefs(&mut self) {
@@ -1368,6 +1790,11 @@ impl App {
         )));
         p.set_zoom(ss(format!("{}%", (self.zoom() * 100.0).round())));
         p.set_native_wayland(self.s.settings.native_wayland);
+        p.set_paper(if self.s.settings.page() == layout::Page::LETTER {
+            1
+        } else {
+            0
+        });
     }
 
     /// Every 30 ms: the playhead, the time, and the toast's end.
@@ -1427,7 +1854,7 @@ impl App {
                     let f = ((pos - b.start_ms) / (b.end_ms - b.start_ms).max(1.0)).clamp(0.0, 1.0)
                         as f32;
                     g.set_play_row(row as i32);
-                    g.set_play_x(x + w * f);
+                    g.set_play_x((x + w * f) * self.scale);
                 }
             }
             None => g.set_play_row(-1),

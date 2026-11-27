@@ -56,12 +56,41 @@ export struct RestItem {
     base: int,
 }
 
-// One row of tab: its bars, notes and marks, and three paths drawn over
-// the whole row (in its own pixels): the staff (strings and bar lines),
-// the slurs, slides and bend arrows, and the rhythm (stems and beams).
+// A piece of a page behind a row (in the row's item).
+export struct PaperItem {
+    y: length,
+    h: length,
+}
+
+// Text on a page outside the rows: the title block, page numbers.
+export struct PageTextItem {
+    x: length,
+    y: length,
+    text: string,
+    size: length,
+    // 0 left, 1 centred, 2 right.
+    align: int,
+    bold: bool,
+}
+
+// One row of tab: its bars, notes and marks, and paths drawn over the
+// whole row (in its own pixels): the staff (strings and bar lines), the
+// slurs, slides and bend arrows, the rhythm (stems and beams), and the
+// standard notation's ink, beams, clef, accents and note heads. On pages
+// the row's item starts `lead` above the row, with the paper behind it.
 export struct RowItem {
     y: length,
     height: length,
+    lead: length,
+    papers: [PaperItem],
+    ptexts: [PageTextItem],
+    sigs: [MarkItem],
+    ink: string,
+    beams: string,
+    clef: string,
+    accents: string,
+    heads: string,
+    hollow: string,
     bars: [BarItem],
     notes: [NoteItem],
     marks: [MarkItem],
@@ -86,4 +115,35 @@ export struct EffectItem {
 
 export struct EffectRow {
     items: [EffectItem],
+}
+
+// Effects that exclude each other, in one list.
+export struct FxGroupItem {
+    id: string,
+    label: string,
+    items: [string],
+    // 0 none.
+    current: int,
+    beat: bool,
+}
+
+// One row of the file browser.
+export struct FileItem {
+    name: string,
+    // 0 folder, 1 tab file (opened), 2 MIDI file or chiptune (imported).
+    kind: int,
+    current: bool,
+}
+
+// One level of the folder shown, in the browser's path bar.
+export struct Crumb {
+    label: string,
+    path: string,
+}
+
+// A folder added to the file browser.
+export struct LibDir {
+    label: string,
+    path: string,
+    current: bool,
 }

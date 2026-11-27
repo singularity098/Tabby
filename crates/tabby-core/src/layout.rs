@@ -21,6 +21,60 @@ pub struct Style {
     pub label: f32,
     /// How wide a digit of a fret number is drawn.
     pub digit: f32,
+    /// Standard notation shown (above the tab).
+    pub staff: bool,
+    /// The tab shown.
+    pub tab: bool,
+    /// Between the staff's lines.
+    pub sp: f32,
+    /// Laid out on pages of this size (else one long sheet).
+    pub page: Option<Page>,
+}
+
+/// A page's size and margins, in logical pixels (96 a inch).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Page {
+    pub w: f32,
+    pub h: f32,
+    pub margin: f32,
+    /// Between pages on the screen.
+    pub gap: f32,
+}
+
+impl Page {
+    pub const A4: Page = Page {
+        w: 794.0,
+        h: 1123.0,
+        margin: 56.0,
+        gap: 28.0,
+    };
+    pub const LETTER: Page = Page {
+        w: 816.0,
+        h: 1056.0,
+        margin: 56.0,
+        gap: 28.0,
+    };
+}
+
+/// A page laid out: where it is down the sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PageBox {
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Text on a page outside the rows: the title block, page numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageText {
+    /// Where it is anchored (by `align`) and its top.
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub size: f32,
+    /// 0 left, 1 centred, 2 right.
+    pub align: u8,
+    pub bold: bool,
 }
 
 impl Default for Style {
@@ -32,6 +86,10 @@ impl Default for Style {
             below: 40.0,
             label: 24.0,
             digit: 8.0,
+            staff: false,
+            tab: true,
+            sp: 8.0,
+            page: None,
         }
     }
 }
@@ -133,6 +191,8 @@ pub struct Row {
     pub texts: Vec<TextMark>,
     pub lines: Vec<LineMark>,
     pub rhythm: Vec<RhythmMark>,
+    /// Standard notation.
+    pub ink: crate::notation::Ink,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -144,15 +204,33 @@ pub struct Layout {
     /// Lowest first.
     pub string_names: Vec<String>,
     pub style: StyleOut,
+    /// The pages (empty on one long sheet).
+    pub pages: Vec<PageBox>,
+    /// The title block and page numbers.
+    pub texts: Vec<PageText>,
 }
 
 /// The sizes a layout was made with, for drawing it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StyleOut {
     pub gap: f32,
+    /// Down to the tab's top string.
     pub above: f32,
     pub below: f32,
+    /// Where the bars start (after the strings' names).
     pub label: f32,
+    /// Where the row starts (the page's margin).
+    pub left: f32,
+    pub tab: bool,
+    pub staff: bool,
+    /// The staff's top line, and the space between its lines.
+    pub staff_top: f32,
+    pub sp: f32,
+    /// The top of the marks' lowest lane above the staff.
+    pub lanes: f32,
+    /// The top and bottom of the staves shown.
+    pub top: f32,
+    pub bottom: f32,
 }
 
 impl Row {
@@ -225,7 +303,8 @@ pub fn bend_label(hundredths: i16) -> String {
     }
 }
 
-/// Lays out `track` across `width`.
+/// Lays out `track` across `width`, or on pages of `style.page` (then
+/// `width` is the page's).
 pub fn layout(
     doc: &Document,
     track: usize,
@@ -233,15 +312,63 @@ pub fn layout(
     style: Style,
     selection: Option<(usize, usize)>,
 ) -> Layout {
+    use crate::notation::{self, NBeat, Staff};
     let t = &doc.tracks[track];
     let n = t.strings.len().max(1);
-    let staff_h = (n as f32 - 1.0) * style.gap;
-    let row_h = style.above + staff_h + style.below;
+    let show_staff = style.staff;
+    let show_tab = style.tab || !style.staff;
+    let sp = style.sp;
+    let tab_h = (n as f32 - 1.0) * style.gap;
+    let (left, width) = match style.page {
+        Some(p) => (p.margin, p.w - p.margin),
+        None => (0.0, width),
+    };
+    let label = left + style.label;
+
+    // Down a row: the headings (tempo, marker, ending), the staff with
+    // room for its highest and lowest notes, the marks' lanes, the tab.
+    let probe = Staff::for_track(t, 0.0, sp);
+    let (lo, hi) = if show_staff { probe.range(t) } else { (0, 8) };
+    let above_room = ((hi - 8).max(2) as f32 * sp / 2.0 + sp * 2.0).min(sp * 9.0);
+    let below_room = ((-lo).max(2) as f32 * sp / 2.0 + sp * 2.0).min(sp * 9.0);
+    let head_h = 34.0;
+    let (staff_top, tab_top, lanes, row_h) = if show_staff && show_tab {
+        let staff_top = head_h + above_room;
+        let tab_top = staff_top + 4.0 * sp + below_room + 56.0;
+        (staff_top, tab_top, tab_top - 30.0, tab_top + tab_h + 22.0)
+    } else if show_staff {
+        let staff_top = head_h + 52.0 + above_room;
+        (
+            staff_top,
+            staff_top,
+            head_h + 37.5,
+            staff_top + 4.0 * sp + below_room + 10.0,
+        )
+    } else {
+        (
+            style.above,
+            style.above,
+            style.above - 30.0,
+            style.above + tab_h + style.below,
+        )
+    };
     let out_style = StyleOut {
         gap: style.gap,
-        above: style.above,
+        above: tab_top,
         below: style.below,
-        label: style.label,
+        label,
+        left,
+        tab: show_tab,
+        staff: show_staff,
+        staff_top,
+        sp,
+        lanes,
+        top: if show_staff { staff_top } else { tab_top },
+        bottom: if show_tab {
+            tab_top + tab_h
+        } else {
+            staff_top + 4.0 * sp
+        },
     };
     let mut names: Vec<String> = t
         .strings
@@ -272,6 +399,9 @@ pub fn layout(
         let mut h = 10.0;
         if prev_sig != Some(head.sig) {
             h += 16.0;
+            if show_staff {
+                h += 6.0;
+            }
         }
         if head.repeat_open {
             h += 8.0;
@@ -287,7 +417,12 @@ pub fn layout(
                     .map(|n| note_text(n, t.drums).chars().count())
                     .max()
                     .unwrap_or(1) as f32;
-                (weight(b) * style.unit).max(widest * style.digit + 10.0)
+                let w = (weight(b) * style.unit).max(widest * style.digit + 10.0);
+                if show_staff {
+                    w.max(2.4 * sp + 12.0)
+                } else {
+                    w
+                }
             })
             .collect();
         let tail = if head.repeat_close > 0 { 12.0 } else { 4.0 };
@@ -297,17 +432,38 @@ pub fn layout(
             tail,
         });
     }
+    // Room for the clef and key at the start of a row, and for a key
+    // that changes within one.
+    let row_start = |m: usize| -> f32 {
+        if show_staff {
+            notation::clef_width(sp) + notation::key_width(doc.measures[m].key, sp) + 8.0
+        } else {
+            0.0
+        }
+    };
+    let key_change = |m: usize| -> f32 {
+        if show_staff && m > 0 && doc.measures[m].key != doc.measures[m - 1].key {
+            notation::key_width(doc.measures[m].key, sp) + 6.0
+        } else {
+            0.0
+        }
+    };
+    let fixed_of = |m: usize, first: bool| -> f32 {
+        naturals[m].head + naturals[m].tail + if first { row_start(m) } else { key_change(m) }
+    };
 
     // Bars into rows.
-    let avail = (width - style.label - 8.0).max(120.0);
+    let avail = (width - label - 8.0).max(120.0);
     let mut rows_of: Vec<Vec<usize>> = Vec::new();
     let mut cur: Vec<usize> = Vec::new();
     let mut used = 0.0;
     for (m, nat) in naturals.iter().enumerate() {
-        let w = nat.head + nat.beats.iter().sum::<f32>() + nat.tail;
+        let beats: f32 = nat.beats.iter().sum();
+        let mut w = fixed_of(m, cur.is_empty()) + beats;
         if !cur.is_empty() && used + w > avail {
             rows_of.push(std::mem::take(&mut cur));
             used = 0.0;
+            w = fixed_of(m, true) + beats;
         }
         cur.push(m);
         used += w;
@@ -316,18 +472,21 @@ pub fn layout(
         rows_of.push(cur);
     }
 
+    let staff = Staff::for_track(t, staff_top, sp);
+    let mut ties: [Vec<(i32, f32)>; 2] = [Vec::new(), Vec::new()];
     let mut rows = Vec::new();
     let mut sig_shown = None;
     for (ri, ms) in rows_of.iter().enumerate() {
-        let natural: f32 = ms
-            .iter()
-            .map(|&m| naturals[m].head + naturals[m].beats.iter().sum::<f32>() + naturals[m].tail)
-            .sum();
         let fixed: f32 = ms
             .iter()
-            .map(|&m| naturals[m].head + naturals[m].tail)
+            .enumerate()
+            .map(|(j, &m)| fixed_of(m, j == 0))
             .sum();
-        let flex = natural - fixed;
+        let flex: f32 = ms
+            .iter()
+            .map(|&m| naturals[m].beats.iter().sum::<f32>())
+            .sum();
+        let natural = fixed + flex;
         let last = ri + 1 == rows_of.len();
         // Stretch the beats to fill the row (not a short last row).
         let scale = if flex > 0.0 && (!last || natural > avail * 0.7) {
@@ -340,11 +499,18 @@ pub fn layout(
             height: row_h,
             ..Default::default()
         };
-        let mut x = style.label;
-        for &m in ms {
+        // Ties into the row start at its left.
+        for v in ties.iter_mut() {
+            for e in v.iter_mut() {
+                e.1 = label;
+            }
+        }
+        let mut x = label;
+        for (j, &m) in ms.iter().enumerate() {
             let head = &doc.measures[m];
             let nat = &naturals[m];
             let bar_x = x;
+            let pre = if j == 0 { row_start(m) } else { key_change(m) };
             let sig = if sig_shown != Some(head.sig) {
                 format!("{}/{}", head.sig.0, head.sig.1)
             } else {
@@ -368,7 +534,8 @@ pub fn layout(
             let bar = &t.bars[m];
             let len = head.ticks();
             let overfull = (0..bar.voices.len()).any(|v| bar.voice_ticks(v) > len);
-            let mut bx = x + nat.head;
+            let first_beat = x + pre + nat.head;
+            let mut bx = first_beat;
             // Beat positions of the first voice, and tick → x for others.
             let mut starts: Vec<(u32, f32, f32)> = Vec::new();
             let mut tick = 0u32;
@@ -394,9 +561,15 @@ pub fn layout(
                         let t1 = starts.get(i + 1).map_or(len.max(t0 + 1), |s| s.0);
                         x0 + w * (tk - t0) as f32 / (t1 - t0).max(1) as f32
                     }
-                    None => bar_x + nat.head,
+                    None => first_beat,
                 }
             };
+            let beat_len = if tablature::meter::compound(head.sig) {
+                tablature::doc::PPQ * 3 / 2
+            } else {
+                tablature::doc::PPQ * 4 / head.sig.1.max(1) as u32
+            };
+            let mut nbeats: Vec<NBeat> = Vec::new();
             for (vi, voice) in bar.voices.iter().enumerate() {
                 let mut tick = 0u32;
                 for (k, b) in voice.iter().enumerate() {
@@ -419,6 +592,36 @@ pub fn layout(
                         });
                     }
                     place_beat(&mut row, t, b, mid, x0 + w, m, vi, k);
+                    let first_tuplet = b.dur.is_tuplet()
+                        && (k == 0 || voice[k - 1].dur.tuplet != b.dur.tuplet || {
+                            // A new group every n beats.
+                            let mut c = 0;
+                            let mut j = k;
+                            while j > 0 && voice[j - 1].dur.tuplet == b.dur.tuplet {
+                                c += 1;
+                                j -= 1;
+                            }
+                            c % b.dur.tuplet.0 as usize == 0
+                        });
+                    let tuplet = if first_tuplet {
+                        b.dur.tuplet.0.to_string()
+                    } else {
+                        String::new()
+                    };
+                    if show_staff && vi < 2 {
+                        nbeats.push(NBeat {
+                            x: mid,
+                            voice: vi,
+                            tick,
+                            dur: b.dur,
+                            notes: b
+                                .notes
+                                .iter()
+                                .map(|n| (t.key_of(n), n.tie, n.fx.dead))
+                                .collect(),
+                            tuplet: tuplet.clone(),
+                        });
+                    }
                     if vi == 0 {
                         // Rhythm below the staff.
                         let next = voice.get(k + 1);
@@ -429,11 +632,6 @@ pub fn layout(
                             64 => 4,
                             _ => 0,
                         };
-                        let beat_len = if tablature::meter::compound(head.sig) {
-                            tablature::doc::PPQ * 3 / 2
-                        } else {
-                            tablature::doc::PPQ * 4 / head.sig.1.max(1) as u32
-                        };
                         let same_beat = |t0: u32, t1: u32| t0 / beat_len == t1 / beat_len;
                         let beam = flags > 0
                             && !b.is_rest()
@@ -441,17 +639,6 @@ pub fn layout(
                                 !nb.is_rest()
                                     && nb.dur.base >= 8
                                     && same_beat(tick, tick + b.dur.ticks())
-                            });
-                        let first_tuplet = b.dur.is_tuplet()
-                            && (k == 0 || voice[k - 1].dur.tuplet != b.dur.tuplet || {
-                                // A new group every n beats.
-                                let mut c = 0;
-                                let mut j = k;
-                                while j > 0 && voice[j - 1].dur.tuplet == b.dur.tuplet {
-                                    c += 1;
-                                    j -= 1;
-                                }
-                                c % b.dur.tuplet.0 as usize == 0
                             });
                         row.rhythm.push(RhythmMark {
                             x: mid,
@@ -461,16 +648,30 @@ pub fn layout(
                             dots: b.dur.dots,
                             beam,
                             next_x: if beam { mid + w } else { mid },
-                            tuplet: if first_tuplet {
-                                b.dur.tuplet.0.to_string()
-                            } else {
-                                String::new()
-                            },
+                            tuplet,
                             rest: b.is_rest(),
                         });
                     }
                     tick += b.dur.ticks();
                 }
+            }
+            if show_staff {
+                let ink = &mut row.ink;
+                if j == 0 {
+                    notation::clef(ink, &staff, bar_x + 6.0);
+                    notation::key_signature(
+                        ink,
+                        &staff,
+                        head.key,
+                        bar_x + 4.0 + notation::clef_width(sp),
+                    );
+                } else if pre > 0.0 {
+                    notation::key_signature(ink, &staff, head.key, bar_x + 2.0);
+                }
+                if !sig.is_empty() {
+                    notation::time_signature(ink, &staff, head.sig, first_beat - 11.0);
+                }
+                notation::bar(ink, &staff, head.key, head.sig, &nbeats, &mut ties);
             }
             let w = end_x + nat.tail - bar_x;
             row.bars.push(BarBox {
@@ -493,18 +694,157 @@ pub fn layout(
             });
             x = bar_x + w;
         }
+        if show_staff {
+            notation::lines(&mut row.ink, &staff, label, x);
+        }
         merge_spans(&mut row);
         rows.push(row);
     }
-    let height = rows.len() as f32 * row_h;
+
+    // Down the sheet, or onto pages.
+    let mut pages = Vec::new();
+    let mut texts = Vec::new();
+    let height = match style.page {
+        None => rows.len() as f32 * row_h,
+        Some(p) => {
+            let page_top = |k: usize| k as f32 * (p.h + p.gap);
+            let mut y = p.margin + title_block(doc, t, &p, &mut texts);
+            let mut k = 0;
+            let mut on_page = 0;
+            for row in rows.iter_mut() {
+                if on_page > 0 && y + row_h > page_top(k) + p.h - p.margin {
+                    k += 1;
+                    on_page = 0;
+                    y = page_top(k) + p.margin;
+                }
+                row.y = y;
+                y += row_h;
+                on_page += 1;
+            }
+            let count = k + 1;
+            let title = doc.info.title.trim();
+            for k in 0..count {
+                let top = page_top(k);
+                pages.push(PageBox {
+                    y: top,
+                    w: p.w,
+                    h: p.h,
+                });
+                if count > 1 {
+                    texts.push(PageText {
+                        x: p.w / 2.0,
+                        y: top + p.h - p.margin * 0.6,
+                        text: format!("{} / {count}", k + 1),
+                        size: 11.0,
+                        align: 1,
+                        bold: false,
+                    });
+                }
+                if k > 0 && !title.is_empty() {
+                    texts.push(PageText {
+                        x: p.margin,
+                        y: top + p.margin * 0.4,
+                        text: title.to_string(),
+                        size: 10.0,
+                        align: 0,
+                        bold: false,
+                    });
+                }
+            }
+            page_top(count) - p.gap
+        }
+    };
     Layout {
         rows,
-        width,
+        width: style.page.map_or(width, |p| p.w),
         height,
         strings: n,
         string_names: names,
         style: out_style,
+        pages,
+        texts,
     }
+}
+
+/// The first page's title block: the title, subtitle and artist across
+/// the middle, who wrote it on the right, the instrument on the left.
+/// Returns its height.
+fn title_block(doc: &Document, t: &Track, p: &Page, texts: &mut Vec<PageText>) -> f32 {
+    let i = &doc.info;
+    let cx = p.w / 2.0;
+    let mut y = p.margin;
+    let add = |texts: &mut Vec<PageText>,
+               x: f32,
+               y: f32,
+               text: String,
+               size: f32,
+               align: u8,
+               bold: bool| {
+        texts.push(PageText {
+            x,
+            y,
+            text,
+            size,
+            align,
+            bold,
+        })
+    };
+    let title = if i.title.trim().is_empty() {
+        "Untitled".to_string()
+    } else {
+        i.title.trim().to_string()
+    };
+    add(texts, cx, y, title, 26.0, 1, true);
+    y += 40.0;
+    for s in [&i.subtitle, &i.artist] {
+        if !s.trim().is_empty() {
+            add(texts, cx, y, s.trim().to_string(), 15.0, 1, false);
+            y += 24.0;
+        }
+    }
+    y += 8.0;
+    let mut right = Vec::new();
+    if !i.music.trim().is_empty() {
+        right.push(format!("Music by {}", i.music.trim()));
+    }
+    if !i.words.trim().is_empty() {
+        right.push(format!("Words by {}", i.words.trim()));
+    }
+    if !i.tab_by.trim().is_empty() {
+        right.push(format!("Tab by {}", i.tab_by.trim()));
+    }
+    let mut left = vec![t.name.clone()];
+    if !t.drums {
+        let mut s = format!("Tuning: {}", crate::tuning_text(&t.strings));
+        if t.capo > 0 {
+            s.push_str(&format!(" · capo fret {}", t.capo));
+        }
+        left.push(s);
+    }
+    for (k, s) in right.iter().enumerate() {
+        add(
+            texts,
+            p.w - p.margin,
+            y + k as f32 * 16.0,
+            s.clone(),
+            11.0,
+            2,
+            false,
+        );
+    }
+    for (k, s) in left.iter().enumerate() {
+        add(
+            texts,
+            p.margin,
+            y + k as f32 * 16.0,
+            s.clone(),
+            11.0,
+            0,
+            false,
+        );
+    }
+    y += right.len().max(left.len()) as f32 * 16.0 + 18.0;
+    y - p.margin
 }
 
 /// Puts a beat's notes and marks into the row.
@@ -784,14 +1124,19 @@ fn merge_spans(row: &mut Row) {
 }
 
 /// What a click at (`x`, `y`) lands on: (measure, voice, beat, string).
-/// The beat nearest across the row, the string nearest down it; the
+/// The beat nearest across the row; the string nearest down it when the
+/// click is on the tab (else none: the cursor keeps its string). The
 /// second voice only when `voice` is 1.
-pub fn hit(l: &Layout, x: f32, y: f32, voice: usize) -> Option<(usize, usize, usize, u8)> {
+pub fn hit(l: &Layout, x: f32, y: f32, voice: usize) -> Option<(usize, usize, usize, Option<u8>)> {
     let row = l.rows.iter().find(|r| y >= r.y && y < r.y + r.height)?;
     let local = y - row.y;
-    let s =
-        ((l.style.above + (l.strings as f32 - 1.0) * l.style.gap - local) / l.style.gap).round();
-    let s = s.clamp(0.0, l.strings as f32 - 1.0) as u8;
+    let st = &l.style;
+    let tab_bottom = st.above + (l.strings as f32 - 1.0) * st.gap;
+    let on_tab = st.tab && local >= st.above - st.gap && local <= tab_bottom + st.gap;
+    let s = on_tab.then(|| {
+        let s = ((tab_bottom - local) / st.gap).round();
+        s.clamp(0.0, l.strings as f32 - 1.0) as u8
+    });
     let beats = row.beats.iter().filter(|b| b.voice == voice);
     let b = beats
         .clone()
@@ -866,7 +1211,7 @@ mod tests {
         assert!(r.texts.iter().any(|t| t.text == "P.M."));
         let b = &r.beats[3];
         let y = r.y + l.style.above + 2.0 * l.style.gap;
-        assert_eq!(hit(&l, b.x + 2.0, y, 0), Some((0, 0, 3, 3)));
+        assert_eq!(hit(&l, b.x + 2.0, y, 0), Some((0, 0, 3, Some(3))));
         assert_eq!(find_beat(&l, 0, 0, 3).map(|f| f.0), Some(0));
         assert_eq!(bend_label(100), "full");
         assert_eq!(bend_label(50), "½");

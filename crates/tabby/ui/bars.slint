@@ -156,142 +156,149 @@ export component TrackBar inherits Rectangle {
     }
 }
 
-// Playing: the transport, where the song is, the practice speed, loop,
-// metronome, count-in, the SoundFont and the volume.
+// Playing: where the song is (a seek bar across the whole window), and
+// below it the transport, the practice speed, loop, metronome, count-in,
+// follow, the SoundFont and the volume.
 export component TransportBar inherits Rectangle {
     background: #00000066;
     Rectangle { y: 0; height: 1px; background: Theme.border; }
-    HorizontalLayout {
+    VerticalLayout {
         padding-left: 18px;
         padding-right: 18px;
-        spacing: 10px;
-        alignment: space-between;
+        padding-top: 6px;
+        spacing: 0;
 
         HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-            IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.stop-solid; tip: "Stop: back to the start"; clicked => { Transport.stop(); } }
-            IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; tip: "The bar before (Page Up)"; clicked => { Transport.prev-bar(); } }
-            PlayButton {
-                y: (parent.height - self.height) / 2;
-                playing: Transport.state != 0;
-                tip: Transport.state != 0 ? "Pause (Space)" : "Play from the cursor (Space)";
-                clicked => { Transport.play-pause(); }
-            }
-            IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; tip: "The bar after (Page Down)"; clicked => { Transport.next-bar(); } }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            spacing: 4px;
-            horizontal-stretch: 1;
-            min-width: 160px;
+            height: 30px;
+            spacing: 12px;
             Text {
                 text: Transport.position;
                 color: Theme.text;
                 font-size: Theme.font-small + 1px;
                 font-weight: Theme.regular;
+                vertical-alignment: center;
+                width: 200px;
                 overflow: elide;
-            }
-            HorizontalLayout {
-                spacing: 10px;
-                Scrubber {
-                    horizontal-stretch: 1;
-                    value: Transport.progress;
-                    tip: "Where in the song";
-                    released(v) => { Transport.seek(v); }
-                }
-                Text {
-                    text: Transport.time;
-                    color: Theme.text-dim;
-                    font-size: Theme.font-small;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 6px;
-            alignment: center;
-            Icon {
-                y: (parent.height - self.height) / 2;
-                width: 20px;
-                height: 20px;
-                line: Icons.speed-line;
-                weight: 1.6;
-                tint: Transport.speed-text == "100%" ? Theme.text-dim : Theme.accent;
-            }
-            IconButton { y: (parent.height - self.height) / 2; size: 30px; icon-size: 14px; icon: Icons.minus; tip: "Slower, to learn it (-)"; clicked => { Transport.step-speed(-1); } }
-            Dropdown {
-                y: (parent.height - self.height) / 2;
-                width: 86px;
-                items: Transport.speeds;
-                current: Transport.speed;
-                placeholder: Transport.speed-text;
-                list-width: 110px;
-                tip: "Practice speed: the song slower or faster, at its own pitch";
-                picked(i) => { Transport.set-speed(i); }
-            }
-            IconButton { y: (parent.height - self.height) / 2; size: 30px; icon-size: 14px; icon: Icons.plus; tip: "Faster, to practise at speed (+)"; clicked => { Transport.step-speed(1); } }
-            Rectangle { width: 6px; }
-            IconButton { y: (parent.height - self.height) / 2; icon: Icons.loop-line; active: Transport.looping; tip: "Loop the selected bars (or the cursor's bar) (Ctrl+L)"; clicked => { Transport.toggle-loop(); } }
-            IconButton { y: (parent.height - self.height) / 2; icon: Icons.metronome-line; active: Transport.metronome; tip: "Metronome (M)"; clicked => { Transport.toggle-metronome(); } }
-            IconButton { y: (parent.height - self.height) / 2; icon: Icons.count-line; active: Transport.count-in; tip: "Count in a bar before playing"; clicked => { Transport.toggle-count-in(); } }
-            IconButton { y: (parent.height - self.height) / 2; icon: Icons.forward-line; active: Transport.follow; tip: "Follow the playing with the cursor"; clicked => { Transport.toggle-follow(); } }
-        }
-
-        HorizontalLayout {
-            spacing: 6px;
-            alignment: end;
-            sf := Rectangle {
-                y: (parent.height - self.height) / 2;
-                width: 190px;
-                height: 34px;
-                border-radius: Theme.radius;
-                background: st.pressed ? Theme.pressed : Theme.surface-3;
-                border-width: 1px;
-                border-color: Transport.has-soundfont ? (st.has-hover ? Theme.border-hover : Theme.border-strong) : Theme.warn;
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 6px;
-                    Icon {
-                        y: (parent.height - self.height) / 2;
-                        width: 18px;
-                        height: 18px;
-                        line: Icons.soundfont-line;
-                        weight: 1.5;
-                        tint: Transport.has-soundfont ? Theme.text-dim : Theme.warn;
-                    }
-                    Text {
-                        text: Transport.soundfont;
-                        color: Transport.has-soundfont ? Theme.text : Theme.warn;
-                        font-size: Theme.font-small;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-                st := TouchArea {
-                    clicked => { Transport.cycle-soundfont(1); }
-                }
-                Tip { text: "The SoundFont: click for the next in its folder ([ and ] step through them); choose the folder in Settings"; hover: st.has-hover; pressed: st.pressed; }
-            }
-            Icon {
-                y: (parent.height - self.height) / 2;
-                width: 20px;
-                height: 20px;
-                solid: Icons.volume-solid;
-                line: Icons.volume-line;
-                weight: 1.6;
-                tint: Theme.text-dim;
             }
             Scrubber {
                 y: (parent.height - self.height) / 2;
-                width: 100px;
-                value: Transport.volume;
-                tip: "Volume";
-                changed(v) => { Transport.set-volume(v); }
-                released(v) => { Transport.set-volume(v); }
+                horizontal-stretch: 1;
+                value: Transport.progress;
+                tip: "Where in the song: click or drag to go there";
+                released(v) => { Transport.seek(v); }
+            }
+            Text {
+                text: Transport.time;
+                color: Theme.text-dim;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                min-width: 110px;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.stop-solid; tip: "Stop: back to the start"; clicked => { Transport.stop(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; tip: "The bar before (Page Up)"; clicked => { Transport.prev-bar(); } }
+                PlayButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 50px;
+                    playing: Transport.state != 0;
+                    tip: Transport.state != 0 ? "Pause (Space)" : "Play from the cursor (Space)";
+                    clicked => { Transport.play-pause(); }
+                }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; tip: "The bar after (Page Down)"; clicked => { Transport.next-bar(); } }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 20px;
+                    height: 20px;
+                    line: Icons.speed-line;
+                    weight: 1.6;
+                    tint: Transport.speed-text == "100%" ? Theme.text-dim : Theme.accent;
+                }
+                IconButton { y: (parent.height - self.height) / 2; size: 30px; icon-size: 14px; icon: Icons.minus; tip: "Slower, to learn it (<)"; clicked => { Transport.step-speed(-1); } }
+                Dropdown {
+                    y: (parent.height - self.height) / 2;
+                    width: 86px;
+                    items: Transport.speeds;
+                    current: Transport.speed;
+                    placeholder: Transport.speed-text;
+                    list-width: 110px;
+                    tip: "Practice speed: the song slower or faster, at its own pitch";
+                    picked(i) => { Transport.set-speed(i); }
+                }
+                IconButton { y: (parent.height - self.height) / 2; size: 30px; icon-size: 14px; icon: Icons.plus; tip: "Faster, to practise at speed (>)"; clicked => { Transport.step-speed(1); } }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: "100%";
+                    enabled: Transport.speed-text != "100%";
+                    tip: "Back to the song's own speed";
+                    clicked => { Transport.reset-speed(); }
+                }
+                Rectangle { width: 6px; }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.loop-line; active: Transport.looping; tip: "Loop the selected bars (or the cursor's bar) (Ctrl+L)"; clicked => { Transport.toggle-loop(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.metronome-line; active: Transport.metronome; tip: "Metronome (M)"; clicked => { Transport.toggle-metronome(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.count-line; active: Transport.count-in; tip: "Count in a bar before playing"; clicked => { Transport.toggle-count-in(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.forward-line; active: Transport.follow; tip: "Follow the playing with the cursor"; clicked => { Transport.toggle-follow(); } }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 18px;
+                    height: 18px;
+                    line: Icons.soundfont-line;
+                    weight: 1.5;
+                    tint: Transport.has-soundfont ? Theme.text-dim : Theme.warn;
+                }
+                Dropdown {
+                    y: (parent.height - self.height) / 2;
+                    width: 210px;
+                    items: Transport.soundfonts;
+                    current: Transport.soundfont-index;
+                    placeholder: Transport.soundfont;
+                    list-width: 300px;
+                    tip: "The SoundFont it plays with ([ and ] step through them); the folder is chosen in Settings";
+                    picked(i) => { Transport.pick-soundfont(i); }
+                }
+                if !Transport.has-soundfont: IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 34px;
+                    icon-size: 18px;
+                    icon: Icons.folder-line;
+                    tip: "Choose a folder of SoundFonts (SF2)";
+                    clicked => { Transport.choose-soundfont-dir(); }
+                }
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 20px;
+                    height: 20px;
+                    solid: Icons.volume-solid;
+                    line: Icons.volume-line;
+                    weight: 1.6;
+                    tint: Theme.text-dim;
+                }
+                Scrubber {
+                    y: (parent.height - self.height) / 2;
+                    width: 100px;
+                    value: Transport.volume;
+                    tip: "Volume";
+                    changed(v) => { Transport.set-volume(v); }
+                    released(v) => { Transport.set-volume(v); }
+                }
             }
         }
     }

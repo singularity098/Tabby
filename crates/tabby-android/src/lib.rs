@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tabby_core::files::{self, Kind};
 use tabby_core::layout::{self, Layout, Style};
-use tabby_core::paint::{self, Layer, TextKind};
+use tabby_core::paint::{self, TextKind};
 use tabby_core::settings::Settings;
 use tabby_core::Session;
 
@@ -49,6 +49,19 @@ pub struct EffectState {
     pub label: String,
     pub name: String,
     pub on: bool,
+    pub beat: bool,
+    /// Picked from one of the `fx_groups` lists rather than toggled.
+    pub grouped: bool,
+}
+
+/// Effects that exclude each other, picked from a list (`items`, none
+/// first); `current` 0 for none.
+#[derive(uniffi::Record)]
+pub struct FxGroupState {
+    pub id: String,
+    pub label: String,
+    pub items: Vec<String>,
+    pub current: i32,
     pub beat: bool,
 }
 
@@ -125,6 +138,13 @@ pub struct Panel {
     pub audition: bool,
     pub theme: String,
     pub tab_scale: i32,
+    /// 0 pages, 1 screen.
+    pub view_mode: i32,
+    /// 0 staff and tab, 1 tab only, 2 staff only.
+    pub notation: i32,
+    /// 0 A4, 1 Letter.
+    pub paper: i32,
+    pub fx_groups: Vec<FxGroupState>,
     /// The cursor: its row, beat (x, w) and string's y in the row.
     pub cursor_row: i32,
     pub cursor_x: f32,
@@ -134,8 +154,11 @@ pub struct Panel {
     pub generation: u64,
 }
 
-/// A line or a quadratic curve (through cx, cy). Layers: 0 staff, 1 heavy
-/// (repeat bars), 2 curves (slurs, slides, bends), 3 rhythm.
+/// A line, a quadratic curve (through cx, cy) or, when `cubic`, a cubic
+/// one (through cx, cy and cx2, cy2). Layers: 0 staff, 1 heavy (repeat
+/// bars), 2 curves (slurs, slides, bends), 3 rhythm, 4 notation (stems,
+/// ledger lines, accidentals: thin), 5 beams (thick: `sp` * 0.42), 6 the
+/// clef, 7 the thick strokes of sharps and rests.
 #[derive(uniffi::Record)]
 pub struct SegDraw {
     pub layer: u8,
@@ -146,19 +169,47 @@ pub struct SegDraw {
     pub curved: bool,
     pub cx: f32,
     pub cy: f32,
+    pub cubic: bool,
+    pub cx2: f32,
+    pub cy2: f32,
 }
 
+/// A dot, or a note head: an ellipse `r` across and `ry` down, outlined
+/// when `hollow`.
 #[derive(uniffi::Record)]
 pub struct DotDraw {
     pub x: f32,
     pub y: f32,
     pub r: f32,
+    pub ry: f32,
+    pub hollow: bool,
+}
+
+/// A page (in the page view).
+#[derive(uniffi::Record)]
+pub struct PageDraw {
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Text on a page: the title block and page numbers. `align`: 0 left (x
+/// its start), 1 centred, 2 right (x its end); y its top.
+#[derive(uniffi::Record)]
+pub struct PageTextDraw {
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub size: f32,
+    pub align: u8,
+    pub bold: bool,
 }
 
 /// Text. Kinds: 0 note, 1 dim note, 2 second voice, 3 mark, 4 bar number,
 /// 5 overfull bar's number, 6 time signature, 7 tempo, 8 marker, 9 ending,
-/// 10 repeat count, 11 tuplet, 12 string name. Notes are centred on (x, y);
-/// the rest start at x with their top at y.
+/// 10 repeat count, 11 tuplet, 12 string name, 13 a time signature's
+/// number on the staff (`sp` * 2.3 high). Notes and staff numbers are
+/// centred on (x, y); the rest start at x with their top at y.
 #[derive(uniffi::Record)]
 pub struct LabelDraw {
     pub kind: u8,
@@ -188,12 +239,18 @@ pub struct RowDraw {
     pub bars: Vec<BarDraw>,
 }
 
-/// The tab laid out across a width.
+/// The tab laid out across a width, or on pages (scaled to fit it).
+/// Everything is in dp, already scaled.
 #[derive(uniffi::Record)]
 pub struct TabDraw {
     pub rows: Vec<RowDraw>,
     pub height: f32,
     pub generation: u64,
+    pub pages: Vec<PageDraw>,
+    pub texts: Vec<PageTextDraw>,
+    /// Between the staff's lines (for beams and staff numbers).
+    pub sp: f32,
+    pub scale: f32,
 }
 
 /// What moves while playing.
@@ -214,33 +271,55 @@ struct Inner {
     s: Session,
     layout: Layout,
     width: f32,
-    laid: (u64, i32, usize, Option<(usize, usize)>, i32),
+    laid: (u64, i32, usize, Option<(usize, usize)>, i32, u8),
+    /// What the layout is drawn scaled by.
+    scale: f32,
 }
 
 impl Inner {
     fn relayout(&mut self) {
         let e = &self.s.editor;
-        let scale = self.s.settings.tab_scale.clamp(0.6, 2.0);
+        let st = &self.s.settings;
+        let zoom = st.tab_scale.clamp(0.5, 2.5);
+        let view = st.page_view as u8
+            | (st.show_staff as u8) << 1
+            | (st.show_tab as u8) << 2
+            | ((st.page() == layout::Page::LETTER) as u8) << 3;
         let key = (
             e.generation,
             self.width.round() as i32,
             e.cursor.track,
             e.selection,
-            (scale * 100.0) as i32,
+            (zoom * 100.0) as i32,
+            view,
         );
         if key == self.laid {
             return;
         }
         self.laid = key;
+        let page = st.page_view.then(|| st.page());
+        // Pages are fitted to the width at 100%.
+        let fit = page.map_or(1.0, |p| ((self.width - 16.0) / p.w).clamp(0.2, 1.0));
+        self.scale = zoom * fit;
         let style = Style {
-            gap: 16.0 * scale,
-            unit: 15.0 * scale,
+            gap: 16.0,
+            unit: 15.0,
             above: 76.0,
             below: 42.0,
             label: 22.0,
             digit: 8.0,
+            staff: st.show_staff,
+            tab: st.show_tab || !st.show_staff,
+            sp: 8.0,
+            page,
         };
-        self.layout = layout::layout(&e.doc, e.cursor.track, self.width, style, e.selection);
+        self.layout = layout::layout(
+            &e.doc,
+            e.cursor.track,
+            self.width / self.scale,
+            style,
+            e.selection,
+        );
     }
 }
 
@@ -275,7 +354,8 @@ impl Engine {
                 s,
                 layout: Layout::default(),
                 width: 400.0,
-                laid: (0, 0, 0, None, 0),
+                laid: (0, 0, 0, None, 0, 0),
+                scale: 1.0,
             }),
         })
     }
@@ -298,7 +378,8 @@ impl Engine {
         let c = g.s.editor.cursor;
         let (row, x, w) =
             layout::find_beat(&g.layout, c.measure, c.voice, c.beat).unwrap_or((0, 0.0, 20.0));
-        let cy = paint::string_y(&g.layout, c.string as f32);
+        let k = g.scale;
+        let cy = paint::string_y(&g.layout, c.string as f32) * k;
         Panel {
             title: v.title,
             dirty: v.dirty,
@@ -315,6 +396,9 @@ impl Engine {
                 .effects
                 .into_iter()
                 .map(|e| EffectState {
+                    grouped: tabby_core::view::FX_GROUPS
+                        .iter()
+                        .any(|g| g.items.iter().any(|(fx, _)| fx.id() == e.id)),
                     id: e.id,
                     label: e.label,
                     name: e.name,
@@ -381,9 +465,23 @@ impl Engine {
             audition: v.audition,
             theme: v.theme,
             tab_scale: v.tab_scale,
+            view_mode: v.view_mode,
+            notation: v.notation,
+            paper: v.paper,
+            fx_groups: v
+                .fx_groups
+                .into_iter()
+                .map(|(id, label, items, current, beat)| FxGroupState {
+                    id,
+                    label,
+                    items,
+                    current,
+                    beat,
+                })
+                .collect(),
             cursor_row: row as i32,
-            cursor_x: x,
-            cursor_w: w.max(18.0),
+            cursor_x: x * k,
+            cursor_w: w.max(18.0) * k,
             cursor_y: cy,
             generation: g.s.editor.generation,
         }
@@ -394,8 +492,13 @@ impl Engine {
         let mut g = self.lock();
         g.width = width.max(200.0);
         g.relayout();
+        let k = g.scale;
         let rows = paint::paint(&g.layout)
             .into_iter()
+            .map(|mut r| {
+                paint::scale(&mut r, k);
+                r
+            })
             .map(|r| RowDraw {
                 y: r.y,
                 height: r.height,
@@ -405,12 +508,7 @@ impl Engine {
                     .segs
                     .iter()
                     .map(|s| SegDraw {
-                        layer: match s.layer {
-                            Layer::Staff => 0,
-                            Layer::Heavy => 1,
-                            Layer::Curve => 2,
-                            Layer::Rhythm => 3,
-                        },
+                        layer: s.layer.index(),
                         x0: s.x0,
                         y0: s.y0,
                         x1: s.x1,
@@ -418,6 +516,9 @@ impl Engine {
                         curved: s.curve.is_some(),
                         cx: s.curve.map_or(0.0, |c| c.0),
                         cy: s.curve.map_or(0.0, |c| c.1),
+                        cubic: s.curve2.is_some(),
+                        cx2: s.curve2.map_or(0.0, |c| c.0),
+                        cy2: s.curve2.map_or(0.0, |c| c.1),
                     })
                     .collect(),
                 dots: r
@@ -427,6 +528,8 @@ impl Engine {
                         x: d.x,
                         y: d.y,
                         r: d.r,
+                        ry: d.ry,
+                        hollow: d.hollow,
                     })
                     .collect(),
                 labels: r
@@ -447,6 +550,7 @@ impl Engine {
                             TextKind::RepeatCount => 10,
                             TextKind::Tuplet => 11,
                             TextKind::StringName => 12,
+                            TextKind::StaffSig => 13,
                         },
                         x: l.x,
                         y: l.y,
@@ -468,8 +572,33 @@ impl Engine {
             .collect();
         TabDraw {
             rows,
-            height: g.layout.height,
+            height: g.layout.height * k,
             generation: g.s.editor.generation,
+            pages: g
+                .layout
+                .pages
+                .iter()
+                .map(|p| PageDraw {
+                    y: p.y * k,
+                    w: p.w * k,
+                    h: p.h * k,
+                })
+                .collect(),
+            texts: g
+                .layout
+                .texts
+                .iter()
+                .map(|t| PageTextDraw {
+                    x: t.x * k,
+                    y: t.y * k,
+                    text: t.text.clone(),
+                    size: t.size * k,
+                    align: t.align,
+                    bold: t.bold,
+                })
+                .collect(),
+            sp: g.layout.style.sp * k,
+            scale: k,
         }
     }
 
@@ -478,11 +607,13 @@ impl Engine {
     pub fn tap(&self, x: f32, y: f32, select: bool) {
         let mut g = self.lock();
         let voice = g.s.editor.cursor.voice;
-        if let Some((m, v, b, s)) = layout::hit(&g.layout, x, y, voice) {
+        let k = g.scale;
+        if let Some((m, v, b, s)) = layout::hit(&g.layout, x / k, y / k, voice) {
             if select {
                 g.s.editor.select_to(m);
             } else {
                 g.s.editor.selection = None;
+                let s = s.unwrap_or(g.s.editor.cursor.string);
                 g.s.editor.go(m, v, b, s);
             }
             if !g.s.player.status().playing {
@@ -522,7 +653,7 @@ impl Engine {
                 let f =
                     ((pos - b.start_ms) / (b.end_ms - b.start_ms).max(1.0)).clamp(0.0, 1.0) as f32;
                 play_row = row as i32;
-                play_x = x + w * f;
+                play_x = (x + w * f) * g.scale;
             }
         }
         Frame {

@@ -1,0 +1,257 @@
+// The edit bar under the tracks: the view, the note value, the note and
+// its effects, the beat and the bar, in one row that scrolls sideways.
+// Choices that exclude each other (note values, dots, tuplets, slides,
+// bends, harmonics, strums...) are lists; the rest are toggles.
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, Dropdown, ToolButton, TextField, Tip } from "widgets.slint";
+import { Edit } from "state.slint";
+
+component Divider inherits Rectangle {
+    width: 1px;
+    height: 28px;
+    background: Theme.border-strong;
+}
+
+component Caption inherits Text {
+    color: Theme.text-faint;
+    font-size: 11px;
+    font-weight: Theme.regular;
+    letter-spacing: 0.5px;
+    vertical-alignment: center;
+}
+
+// A text box that hands its text over on Enter or when it loses focus.
+component Field inherits TextField {
+    in property <string> value;
+    callback commit(string);
+    clearable: false;
+    height: 34px;
+    text: root.value;
+    changed value => { self.text = root.value; }
+    accepted(t) => { root.commit(t); }
+    changed has-focus => {
+        if !self.has-focus && self.text != root.value { root.commit(self.text); }
+    }
+}
+
+export component ToolBar inherits Rectangle {
+    callback done();
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    property <bool> note-or-sel: Edit.has-note || Edit.has-selection;
+
+    flick := Flickable {
+        x: 6px;
+        width: parent.width - 12px;
+        viewport-width: max(self.width, row.preferred-width + 8px);
+        interactive: true;
+        // The wheel scrolls it sideways.
+        TouchArea {
+            width: flick.viewport-width;
+            height: flick.height;
+            scroll-event(e) => {
+                let d = abs(e.delta-y) > abs(e.delta-x) ? e.delta-y : e.delta-x;
+                flick.viewport-x = max(flick.width - flick.viewport-width, min(0, flick.viewport-x + d));
+                accept
+            }
+        }
+        row := HorizontalLayout {
+            x: 0;
+            height: flick.height;
+            spacing: 6px;
+            alignment: start;
+            padding-left: 4px;
+
+            // The view.
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 124px;
+                items: ["Page view", "Screen view"];
+                current: Edit.view-mode;
+                list-width: 150px;
+                tip: "Page view: the song on pages, with its title, as it prints; screen view: rows as wide as the window";
+                picked(i) => { Edit.set-view-mode(i); root.done(); }
+            }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 140px;
+                items: ["Staff and tab", "Tab only", "Staff only"];
+                current: Edit.notation;
+                list-width: 160px;
+                tip: "Standard notation, tab, or both";
+                picked(i) => { Edit.set-notation(i); root.done(); }
+            }
+            Divider { y: (parent.height - self.height) / 2; }
+
+            // The note value.
+            Caption { text: "NOTE"; }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 112px;
+                property <[int]> bases: [1, 2, 4, 8, 16, 32, 64];
+                items: ["Whole", "Half", "Quarter", "Eighth", "16th", "32nd", "64th"];
+                current: Edit.base == 1 ? 0 : Edit.base == 2 ? 1 : Edit.base == 4 ? 2 : Edit.base == 8 ? 3 : Edit.base == 16 ? 4 : Edit.base == 32 ? 5 : 6;
+                list-width: 150px;
+                tip: "The note value (Ctrl+1 … Ctrl+7; + and - longer and shorter)";
+                picked(i) => { Edit.set-base(self.bases[i]); root.done(); }
+            }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 104px;
+                items: ["No dot", "Dotted", "Double dot"];
+                current: Edit.dots;
+                list-width: 150px;
+                tip: "Dotted: half as long again (.)";
+                picked(i) => { if i == 0 { Edit.toggle-dot(Edit.dots); } else if i != Edit.dots { Edit.toggle-dot(i); } root.done(); }
+            }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 104px;
+                property <[int]> ns: [1, 3, 5, 6, 7, 9];
+                items: ["No tuplet", "Triplet", "5-tuplet", "6-tuplet", "7-tuplet", "9-tuplet"];
+                current: Edit.tuplet == 1 ? 0 : Edit.tuplet == 3 ? 1 : Edit.tuplet == 5 ? 2 : Edit.tuplet == 6 ? 3 : Edit.tuplet == 7 ? 4 : 5;
+                list-width: 150px;
+                tip: "Tuplets: a triplet is three in the time of two (T)";
+                picked(i) => { Edit.set-tuplet(self.ns[i]); root.done(); }
+            }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Rest"; active: Edit.rest; tip: "Make the beat a rest (R)"; clicked => { Edit.make-rest(); root.done(); } }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 90px;
+                items: ["Voice 1", "Voice 2"];
+                current: Edit.voice;
+                list-width: 130px;
+                tip: "The voice edited: a second voice holds notes over others (a bass line under a melody)";
+                picked(i) => { Edit.set-voice(i); root.done(); }
+            }
+            Divider { y: (parent.height - self.height) / 2; }
+
+            // The note.
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 74px;
+                items: ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"];
+                current: Edit.dynamic;
+                placeholder: "Dyn.";
+                enabled: Edit.has-note;
+                list-width: 100px;
+                tip: "How loud the beat's notes are played";
+                picked(i) => { Edit.set-dynamic(i); root.done(); }
+            }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Fret −"; enabled: root.note-or-sel; tip: "A half step down (the selected bars, or the note) (Alt+Down)"; clicked => { Edit.transpose(-1); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Fret +"; enabled: root.note-or-sel; tip: "A half step up (Alt+Up)"; clicked => { Edit.transpose(1); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "String ↑"; enabled: Edit.has-note; tip: "Play the note on the string above, at the same pitch (Ctrl+Up)"; clicked => { Edit.move-string(true); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "String ↓"; enabled: Edit.has-note; tip: "Play the note on the string below, at the same pitch (Ctrl+Down)"; clicked => { Edit.move-string(false); root.done(); } }
+            Divider { y: (parent.height - self.height) / 2; }
+
+            // The note's effects.
+            Caption { text: "EFFECTS"; }
+            for g in Edit.fx-groups: Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: g.id == "slide" || g.id == "harmonic" ? 108px : g.id == "technique" || g.id == "accent" ? 98px : 84px;
+                items: g.items;
+                current: g.current == 0 ? -1 : g.current;
+                placeholder: g.label;
+                enabled: g.beat || Edit.has-note;
+                list-width: 220px;
+                tip: g.label;
+                picked(i) => { Edit.pick-fx(g.id, i); root.done(); }
+            }
+            for fx in Edit.fx-toggles: ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: fx.label;
+                active: fx.on;
+                tip: fx.name;
+                enabled: Edit.has-note;
+                clicked => { Edit.effect(fx.id); root.done(); }
+            }
+            for fx in Edit.beat-toggles: ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: fx.label;
+                active: fx.on;
+                tip: fx.name;
+                clicked => { Edit.effect(fx.id); root.done(); }
+            }
+            Divider { y: (parent.height - self.height) / 2; }
+
+            // The beat.
+            Caption { text: "BEAT"; }
+            Field {
+                y: (parent.height - self.height) / 2;
+                width: 130px;
+                value: Edit.beat-text;
+                placeholder: "Text above";
+                commit(t) => { Edit.set-text(t); }
+            }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Insert"; tip: "A rest before the beat (Insert)"; clicked => { Edit.insert-beat(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Delete"; tip: "Take the beat out (Delete; Backspace takes the note)"; clicked => { Edit.delete-beat(); root.done(); } }
+            Divider { y: (parent.height - self.height) / 2; }
+
+            // The bar.
+            Caption { text: "BAR"; }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 72px;
+                items: Edit.signatures;
+                current: Edit.signature;
+                list-width: 110px;
+                tip: "The time signature, from this bar to the next change (or the selected bars)";
+                picked(i) => { Edit.set-signature(i); root.done(); }
+            }
+            Field {
+                y: (parent.height - self.height) / 2;
+                width: 76px;
+                value: Edit.tempo;
+                placeholder: "♩ =";
+                commit(t) => { Edit.set-tempo(t); }
+            }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 120px;
+                items: Edit.keys;
+                current: Edit.key;
+                list-width: 280px;
+                tip: "The key signature from this bar on";
+                picked(i) => { Edit.set-key(i); root.done(); }
+            }
+            ToolButton { y: (parent.height - self.height) / 2; text: "|: Repeat"; active: Edit.repeat-open; tip: "A repeat starts here"; clicked => { Edit.toggle-repeat-open(); root.done(); } }
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 92px;
+                items: ["No :|", ":| x2", ":| x3", ":| x4", ":| x5", ":| x6", ":| x7", ":| x8"];
+                current: Edit.repeat-times <= 1 ? 0 : min(7, Edit.repeat-times - 1);
+                list-width: 120px;
+                tip: "A repeat ends here, played this many times";
+                picked(i) => { Edit.set-repeat-times(i + 1); root.done(); }
+            }
+            Field {
+                y: (parent.height - self.height) / 2;
+                width: 86px;
+                value: Edit.endings;
+                placeholder: "Ending";
+                commit(t) => { Edit.set-endings(t); }
+            }
+            Field {
+                y: (parent.height - self.height) / 2;
+                width: 110px;
+                value: Edit.marker;
+                placeholder: "Marker";
+                commit(t) => { Edit.set-marker(t); }
+            }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Swing"; active: Edit.swing; tip: "Eighths swung (played as triplets)"; clicked => { Edit.toggle-swing(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Insert"; tip: "A bar before this one (Ctrl+Insert)"; clicked => { Edit.insert-bar(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Add"; tip: "A bar after this one (Ctrl+Enter)"; clicked => { Edit.append-bar(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Clear"; tip: "Empty the bar (or the selected bars) in this track"; clicked => { Edit.clear-bars(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Delete"; tip: "Take the bar (or the selected bars) out of the song (Ctrl+Delete)"; clicked => { Edit.delete-bars(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Copy"; tip: "Copy the bar or the selected bars (Ctrl+C); Shift+click bars to select"; clicked => { Edit.copy(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Cut"; tip: "Ctrl+X"; clicked => { Edit.cut(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "Paste"; enabled: Edit.has-clip; tip: "Paste over the bars from here (Ctrl+V)"; clicked => { Edit.paste(); root.done(); } }
+            Rectangle { width: 4px; }
+        }
+    }
+}

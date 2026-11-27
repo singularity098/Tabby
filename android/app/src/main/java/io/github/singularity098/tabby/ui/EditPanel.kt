@@ -53,6 +53,13 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
             }
         }
 
+        Card("VIEW") {
+            ButtonRow {
+                Choice(listOf("Page view", "Screen view"), p.viewMode, modifier = Modifier.weight(1f)) { model.act("view-mode", it) }
+                Choice(listOf("Staff and tab", "Tab only", "Staff only"), p.notation, modifier = Modifier.weight(1f)) { model.act("notation", it) }
+            }
+        }
+
         Card("NOTE VALUE") {
             ButtonRow {
                 for (b in listOf(1, 2, 4, 8, 16, 32, 64)) {
@@ -95,7 +102,14 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
         }
 
         Card("EFFECTS") {
-            for (row in p.effects.filter { !it.beat }.chunked(3)) {
+            for (row in p.fxGroups.filter { !it.beat }.chunked(2)) {
+                ButtonRow {
+                    for (g in row) {
+                        Choice(g.items, if (g.current == 0) -1 else g.current, g.label, enabled = p.hasNote, modifier = Modifier.weight(1f)) { model.act("pick-fx", it, g.id) }
+                    }
+                }
+            }
+            for (row in p.effects.filter { !it.beat && !it.grouped }.chunked(3)) {
                 ButtonRow {
                     for (fx in row) ToolButton(fx.label, active = fx.on, enabled = p.hasNote, modifier = Modifier.weight(1f), fontSize = 12) { model.act("effect", 0, fx.id) }
                 }
@@ -103,7 +117,14 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
         }
 
         Card("BEAT") {
-            for (row in p.effects.filter { it.beat }.chunked(3)) {
+            for (row in p.fxGroups.filter { it.beat }.chunked(3)) {
+                ButtonRow {
+                    for (g in row) {
+                        Choice(g.items, if (g.current == 0) -1 else g.current, g.label, modifier = Modifier.weight(1f)) { model.act("pick-fx", it, g.id) }
+                    }
+                }
+            }
+            for (row in p.effects.filter { it.beat && !it.grouped }.chunked(3)) {
                 ButtonRow {
                     for (fx in row) ToolButton(fx.label, active = fx.on, modifier = Modifier.weight(1f), fontSize = 12) { model.act("effect", 0, fx.id) }
                 }

@@ -29,8 +29,33 @@ pub struct Settings {
     pub zoom: f32,
     /// Linux: Wayland itself rather than XWayland.
     pub native_wayland: bool,
-    /// The tab's zoom (string spacing and beat widths).
+    /// The tab's zoom.
     pub tab_scale: f32,
+    /// Laid out on pages (else on one sheet as wide as the window).
+    pub page_view: bool,
+    /// The paper pages are laid out on: "A4" or "Letter".
+    pub paper: String,
+    /// Standard notation shown.
+    pub show_staff: bool,
+    /// The tab shown (at least one of the two is).
+    pub show_tab: bool,
+    /// The file browser's folders.
+    pub library: Vec<PathBuf>,
+    /// Where the file browser was.
+    pub browser_dir: Option<PathBuf>,
+    /// The file browser shown (the desktop's left sidebar).
+    pub browser_open: bool,
+}
+
+impl Settings {
+    /// The page size of [`Settings::paper`].
+    pub fn page(&self) -> crate::layout::Page {
+        if self.paper.eq_ignore_ascii_case("letter") {
+            crate::layout::Page::LETTER
+        } else {
+            crate::layout::Page::A4
+        }
+    }
 }
 
 impl Default for Settings {
@@ -49,6 +74,13 @@ impl Default for Settings {
             zoom: 1.0,
             native_wayland: false,
             tab_scale: 1.0,
+            page_view: true,
+            paper: "A4".into(),
+            show_staff: true,
+            show_tab: true,
+            library: Vec::new(),
+            browser_dir: None,
+            browser_open: true,
         }
     }
 }

@@ -16,9 +16,25 @@ pub enum Layer {
     Curve,
     /// Stems, flags, beams and rests below the staff.
     Rhythm,
+    /// Standard notation: stems, flags, ledger lines, accidentals.
+    Ink,
+    /// Beams and whole and half rests: thick.
+    Beam,
+    /// The clef.
+    Clef,
+    /// The thick strokes of sharps, naturals and rests.
+    Accent,
 }
 
-/// A straight line, or a quadratic curve through (cx, cy).
+impl Layer {
+    /// Its number, for the Android app.
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+}
+
+/// A straight line, a quadratic curve through `curve`, or a cubic one
+/// through `curve` and `curve2`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seg {
     pub layer: Layer,
@@ -27,13 +43,30 @@ pub struct Seg {
     pub x1: f32,
     pub y1: f32,
     pub curve: Option<(f32, f32)>,
+    pub curve2: Option<(f32, f32)>,
 }
 
+/// A filled dot, or an ellipse (note heads): `r` across, `ry` down;
+/// hollow ones (half and whole notes) outlined.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dot {
     pub x: f32,
     pub y: f32,
     pub r: f32,
+    pub ry: f32,
+    pub hollow: bool,
+}
+
+impl Dot {
+    pub fn circle(x: f32, y: f32, r: f32) -> Dot {
+        Dot {
+            x,
+            y,
+            r,
+            ry: r,
+            hollow: false,
+        }
+    }
 }
 
 /// Kinds of text, for their colour and size.
@@ -56,6 +89,8 @@ pub enum TextKind {
     RepeatCount,
     Tuplet,
     StringName,
+    /// A time signature's number on the staff: centred on (x, y).
+    StaffSig,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +122,8 @@ pub struct PaintedRow {
     pub dots: Vec<Dot>,
     pub labels: Vec<Label>,
     pub bars: Vec<BarArea>,
-    /// The staff's top and bottom strings.
+    /// The top and bottom of the staves shown (the tab's strings, the
+    /// staff's lines), for highlights and the cursor.
     pub staff_top: f32,
     pub staff_bottom: f32,
 }
@@ -98,8 +134,8 @@ pub fn string_y(l: &Layout, s: f32) -> f32 {
 }
 
 /// The lane above the staff a mark sits in (its text's top).
-fn lane_y(l: &Layout, lane: u8) -> f32 {
-    l.style.above - 30.0 - lane as f32 * 12.5
+pub fn lane_y(l: &Layout, lane: u8) -> f32 {
+    l.style.lanes - lane as f32 * 12.5
 }
 
 pub fn paint(l: &Layout) -> Vec<PaintedRow> {
@@ -114,43 +150,60 @@ fn line(layer: Layer, x0: f32, y0: f32, x1: f32, y1: f32) -> Seg {
         x1,
         y1,
         curve: None,
+        curve2: None,
     }
 }
 
 /// One row of [`paint`].
 pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
+    let st = &l.style;
     let top = string_y(l, l.strings as f32 - 1.0);
     let bottom = string_y(l, 0.0);
-    let end = r.bars.last().map_or(l.style.label, |b| b.x + b.w);
+    let end = r.bars.last().map_or(st.label, |b| b.x + b.w);
     let mut p = PaintedRow {
         y: r.y,
         height: r.height,
-        staff_top: top,
-        staff_bottom: bottom,
+        staff_top: st.top,
+        staff_bottom: st.bottom,
         ..Default::default()
     };
-
-    for (s, name) in l.string_names.iter().enumerate() {
-        let y = string_y(l, s as f32);
-        p.segs.push(line(Layer::Staff, l.style.label, y, end, y));
-        if !name.is_empty() {
-            p.labels.push(Label {
-                kind: TextKind::StringName,
-                x: 4.0,
-                y: y - 7.0,
-                text: name.clone(),
-                until: 0.0,
-            });
+    // The staves bar lines and repeat signs cross: (top, bottom, between
+    // a repeat's dots).
+    let mut spans: Vec<(f32, f32, f32)> = Vec::new();
+    if st.staff {
+        spans.push((st.staff_top, st.staff_top + 4.0 * st.sp, st.sp));
+    }
+    if st.tab {
+        spans.push((top, bottom, st.gap));
+        for (s, name) in l.string_names.iter().enumerate() {
+            let y = string_y(l, s as f32);
+            p.segs.push(line(Layer::Staff, st.label, y, end, y));
+            if !name.is_empty() {
+                p.labels.push(Label {
+                    kind: TextKind::StringName,
+                    x: st.left + 4.0,
+                    y: y - 7.0,
+                    text: name.clone(),
+                    until: 0.0,
+                });
+            }
         }
     }
-    let mid = (top + bottom) / 2.0;
     let repeat_dots = |p: &mut PaintedRow, x: f32| {
-        for y in [mid - l.style.gap * 0.5, mid + l.style.gap * 0.5] {
-            p.dots.push(Dot { x, y, r: 1.8 });
+        for &(t, b, g) in &spans {
+            let mid = (t + b) / 2.0;
+            for y in [mid - g * 0.5, mid + g * 0.5] {
+                p.dots.push(Dot::circle(x, y, 1.8));
+            }
+        }
+    };
+    let across = |p: &mut PaintedRow, layer: Layer, x: f32| {
+        for &(t, b, _) in &spans {
+            p.segs.push(line(layer, x, t, x, b));
         }
     };
     for b in &r.bars {
-        p.segs.push(line(Layer::Staff, b.x, top, b.x, bottom));
+        across(&mut p, Layer::Staff, b.x);
         p.bars.push(BarArea {
             x: b.x,
             w: b.w,
@@ -158,19 +211,17 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
             overfull: b.overfull,
         });
         if b.repeat_open {
-            p.segs
-                .push(line(Layer::Heavy, b.x + 2.0, top, b.x + 2.0, bottom));
+            across(&mut p, Layer::Heavy, b.x + 2.0);
             repeat_dots(&mut p, b.x + 8.0);
         }
         if !b.repeat_close.is_empty() {
             let x = b.x + b.w;
-            p.segs
-                .push(line(Layer::Heavy, x - 2.0, top, x - 2.0, bottom));
+            across(&mut p, Layer::Heavy, x - 2.0);
             repeat_dots(&mut p, x - 8.0);
             p.labels.push(Label {
                 kind: TextKind::RepeatCount,
                 x: x - 18.0,
-                y: top - 24.0,
+                y: st.top - 24.0,
                 text: b.repeat_close.clone(),
                 until: 0.0,
             });
@@ -182,11 +233,11 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
                 TextKind::BarNumber
             },
             x: b.x + 3.0,
-            y: top - 22.0,
+            y: st.top - 22.0,
             text: b.number.clone(),
             until: 0.0,
         });
-        if !b.sig.is_empty() {
+        if !b.sig.is_empty() && st.tab {
             p.labels.push(Label {
                 kind: TextKind::Signature,
                 x: b.x + if b.repeat_open { 14.0 } else { 4.0 },
@@ -227,8 +278,49 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
             });
         }
     }
-    p.segs.push(line(Layer::Staff, end, top, end, bottom));
+    across(&mut p, Layer::Staff, end);
 
+    if st.tab {
+        tab_lines(l, r, &mut p, top);
+        if !st.staff {
+            rhythm(r, &mut p, bottom);
+        }
+    }
+
+    for t in &r.texts {
+        p.labels.push(Label {
+            kind: TextKind::Mark,
+            x: t.x,
+            y: lane_y(l, t.lane),
+            text: t.text.clone(),
+            until: t.until,
+        });
+    }
+    if st.tab {
+        for n in &r.notes {
+            p.labels.push(Label {
+                kind: if n.voice > 0 {
+                    TextKind::SecondNote
+                } else if n.dim {
+                    TextKind::DimNote
+                } else {
+                    TextKind::Note
+                },
+                x: n.x,
+                y: string_y(l, n.string as f32),
+                text: n.text.clone(),
+                until: 0.0,
+            });
+        }
+    }
+    p.segs.extend_from_slice(&r.ink.segs);
+    p.dots.extend_from_slice(&r.ink.dots);
+    p.labels.extend(r.ink.labels.iter().cloned());
+    p
+}
+
+/// Slurs, slides and bends on the tab.
+fn tab_lines(l: &Layout, r: &Row, p: &mut PaintedRow, top: f32) {
     for ln in &r.lines {
         let y0 = string_y(l, ln.s0);
         let y1 = string_y(l, ln.s1);
@@ -243,6 +335,7 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
                     x1,
                     y1: y,
                     curve: Some(((x0 + x1) / 2.0, y - 8.0)),
+                    curve2: None,
                 });
             }
             1 => p.segs.push(line(Layer::Curve, ln.x0, y0, ln.x1, y1)),
@@ -255,6 +348,7 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
                     x1: ln.x1,
                     y1: ty,
                     curve: Some((ln.x1, y0)),
+                    curve2: None,
                 });
                 p.segs
                     .push(line(Layer::Curve, ln.x1 - 3.0, ty + 5.0, ln.x1, ty));
@@ -264,7 +358,10 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
             _ => {}
         }
     }
+}
 
+/// The note values below the tab (when no staff shows them).
+fn rhythm(r: &Row, p: &mut PaintedRow, bottom: f32) {
     let stem_top = bottom + 9.0;
     for m in &r.rhythm {
         if !m.tuplet.is_empty() {
@@ -302,39 +399,51 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
             }
         }
         for d in 0..m.dots {
-            p.dots.push(Dot {
-                x: m.x + 4.0 + d as f32 * 4.0,
-                y: y1,
-                r: 1.3,
-            });
+            p.dots
+                .push(Dot::circle(m.x + 4.0 + d as f32 * 4.0, y1, 1.3));
         }
     }
+}
 
-    for t in &r.texts {
-        p.labels.push(Label {
-            kind: TextKind::Mark,
-            x: t.x,
-            y: lane_y(l, t.lane),
-            text: t.text.clone(),
-            until: t.until,
-        });
+/// Everything in a painted row scaled by `s` (zoom).
+pub fn scale(p: &mut PaintedRow, s: f32) {
+    if (s - 1.0).abs() < 1e-4 {
+        return;
     }
-    for n in &r.notes {
-        p.labels.push(Label {
-            kind: if n.voice > 0 {
-                TextKind::SecondNote
-            } else if n.dim {
-                TextKind::DimNote
-            } else {
-                TextKind::Note
-            },
-            x: n.x,
-            y: string_y(l, n.string as f32),
-            text: n.text.clone(),
-            until: 0.0,
-        });
+    let f = |v: &mut f32| *v *= s;
+    f(&mut p.y);
+    f(&mut p.height);
+    f(&mut p.staff_top);
+    f(&mut p.staff_bottom);
+    for g in &mut p.segs {
+        for v in [&mut g.x0, &mut g.y0, &mut g.x1, &mut g.y1] {
+            f(v);
+        }
+        if let Some(c) = &mut g.curve {
+            f(&mut c.0);
+            f(&mut c.1);
+        }
+        if let Some(c) = &mut g.curve2 {
+            f(&mut c.0);
+            f(&mut c.1);
+        }
     }
-    p
+    for d in &mut p.dots {
+        for v in [&mut d.x, &mut d.y, &mut d.r, &mut d.ry] {
+            f(v);
+        }
+    }
+    for t in &mut p.labels {
+        f(&mut t.x);
+        f(&mut t.y);
+        if t.until > 0.0 {
+            f(&mut t.until);
+        }
+    }
+    for b in &mut p.bars {
+        f(&mut b.x);
+        f(&mut b.w);
+    }
 }
 
 /// The segments of one layer as SVG path data.
@@ -342,37 +451,46 @@ pub fn svg(segs: &[Seg], layer: Layer) -> String {
     use std::fmt::Write;
     let mut s = String::new();
     for g in segs.iter().filter(|g| g.layer == layer) {
-        match g.curve {
-            None => {
-                let _ = write!(s, "M {:.1} {:.1} L {:.1} {:.1} ", g.x0, g.y0, g.x1, g.y1);
+        match (g.curve, g.curve2) {
+            (Some((cx, cy)), Some((dx, dy))) => {
+                let _ = write!(
+                    s,
+                    "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} ",
+                    g.x0, g.y0, cx, cy, dx, dy, g.x1, g.y1
+                );
             }
-            Some((cx, cy)) => {
+            (Some((cx, cy)), None) => {
                 let _ = write!(
                     s,
                     "M {:.1} {:.1} Q {:.1} {:.1} {:.1} {:.1} ",
                     g.x0, g.y0, cx, cy, g.x1, g.y1
                 );
             }
+            _ => {
+                let _ = write!(s, "M {:.1} {:.1} L {:.1} {:.1} ", g.x0, g.y0, g.x1, g.y1);
+            }
         }
     }
     s
 }
 
-/// Dots as SVG path data (filled circles).
-pub fn svg_dots(dots: &[Dot]) -> String {
+/// Dots as SVG path data: the filled ones (`hollow` false) or the
+/// outlined ones.
+pub fn svg_dots(dots: &[Dot], hollow: bool) -> String {
     use std::fmt::Write;
     let mut s = String::new();
-    for d in dots {
+    for d in dots.iter().filter(|d| d.hollow == hollow) {
         let _ = write!(
             s,
-            "M {:.1} {:.1} A {r:.1} {r:.1} 0 1 0 {:.1} {:.1} A {r:.1} {r:.1} 0 1 0 {:.1} {:.1} Z ",
+            "M {:.2} {:.2} A {rx:.2} {ry:.2} 0 1 0 {:.2} {:.2} A {rx:.2} {ry:.2} 0 1 0 {:.2} {:.2} Z ",
             d.x - d.r,
             d.y,
             d.x + d.r,
             d.y,
             d.x - d.r,
             d.y,
-            r = d.r
+            rx = d.r,
+            ry = d.ry
         );
     }
     s

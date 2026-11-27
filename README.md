@@ -31,6 +31,14 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   alternate endings, markers, keys and swing; tracks with their instrument,
   tuning (any number of strings, retuned with the notes kept at their
   pitch), capo, volume and pan; copy, cut and paste of bars; undo and redo.
+* **Standard notation and tab**, together or either alone: the notes on a
+  staff (guitar on the treble clef an octave up, bass on the bass clef, drums
+  on a percussion staff) with the bar's key signature, accidentals, beams,
+  rests, dots, ties and tuplets, drawn from the same beats as the tab.
+* **Page view and printing**: the song on A4 or Letter pages with its title,
+  artist, writers and tuning on the first page and page numbers, as it
+  prints (Print opens the pages as a PDF; Save as can write the PDF), or a
+  screen view with rows as wide as the window.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
   effect heard as well as MIDI allows (bends, slides and vibrato as pitch
   bends, hammer-ons softer, palm mutes and staccato shorter...).
@@ -43,13 +51,19 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 
 The window is laid out as Chippy's: **tracks** along the top (click one to
 edit it; **M** mutes, **S** solos, **+** adds a guitar, bass, drum or
-7-string track), the **edit panel** down the left (the note value, the note
-and its effects, the beat, the bar, the track and the song), the **tab**
-filling the rest, and the **transport** along the bottom (stop, previous
-bar, play, next bar, where the song is, the practice speed, loop,
-metronome, count-in, follow, the SoundFont and the volume). The settings
-(the SoundFont folder, the theme, the tab's size, the zoom) slide in from
-the gear in the title bar.
+7-string track), the **edit bar** under them (the view, the note value,
+dots, tuplet, voice, dynamics, the note's and the beat's effects, the bar's
+time signature, tempo, key, repeats, ending and marker: choices that exclude
+each other are lists, and the bar scrolls sideways with the wheel), the
+**file browser** down the left (add folders with **+**; double-click a tab
+file to open it, a MIDI file or chiptune to import it), the **track and
+song** down the right, the **tab** (or its pages) in between, and the
+**transport** along the bottom (where the song is across the whole width,
+then stop, previous bar, play, next bar, the practice speed and a button
+back to 100%, loop, metronome, count-in, follow, the SoundFont and the
+volume). The settings (the SoundFont folder, the theme, the paper, the tab's
+zoom, the window's zoom) slide in from the gear in the title bar. Ctrl+wheel
+over the tab zooms it (its pages fit the width at 100%).
 
 Click a beat and string to put the cursor there (Shift-click selects bars;
 double-click plays from there). Typing works as in Guitar Pro:
@@ -66,10 +80,11 @@ double-click plays from there). Typing works as in Guitar Pro:
 | `[`, `]` | the previous or next SoundFont |
 | Page Up/Down, Ctrl+Insert, Ctrl+Enter, Ctrl+Delete | previous/next bar; insert, add, delete bars |
 | Ctrl+Z/Y, Ctrl+C/X/V, Ctrl+A | undo/redo; copy, cut, paste bars; select all |
-| Ctrl+N/O/I/S, Ctrl+Shift+S | new, open, import, save; save as |
-| F11, Ctrl+plus/minus/0 | fullscreen; zoom |
+| Ctrl+N/O/I/S, Ctrl+Shift+S, Ctrl+P | new, open, import, save; save as; print |
+| F11, Ctrl+plus/minus/0, Ctrl+wheel | fullscreen; zoom everything; zoom the tab |
 
-On Android the panel has a fret keypad and arrows, sits beside the tab on a
+On Android the panel has a fret keypad and arrows and the view (pages or
+screen; staff and tab, or either alone), and sits beside the tab on a
 tablet (or in landscape on a large phone) and slides over it from the ☰
 button on a phone. Tap the tab to move the cursor, long-press to select
 bars, double-tap to play from there.
@@ -77,7 +92,7 @@ bars, double-tap to play from there.
 **SoundFonts**: Tabby plays with the SF2 files in the folder chosen in
 Settings (on Linux it also looks where distributions install them, such as
 `/usr/share/sounds/sf2`). On Android, *Add a SoundFont* copies one into the
-app. Click the SoundFont's name in the transport to go to the next.
+app. Pick one from the list in the transport.
 
 Settings are kept in `~/.config/tabby/settings.json` (on Windows
 `%APPDATA%\tabby\config\settings.json`, or the `tabby-settings` folder

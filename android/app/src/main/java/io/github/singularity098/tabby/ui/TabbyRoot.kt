@@ -303,19 +303,28 @@ private fun Transport(model: Model) {
             RoundButton("−", size = 34.dp) { model.act("speed-step", -1) }
             Choice(model.speeds, p.speed, p.speedText, modifier = Modifier.width(88.dp)) { model.act("speed", it) }
             RoundButton("+", size = 34.dp) { model.act("speed-step", 1) }
+            ToolButton("100%", enabled = p.speedText != "100%") { model.act("speed-reset") }
             Spacer(Modifier.width(8.dp))
             ToolButton("Loop", active = p.looping) { model.act("loop") }
             ToolButton("Metronome", active = p.metronome) { model.act("metronome") }
             ToolButton("Count in", active = p.countIn) { model.act("count-in") }
             ToolButton("Follow", active = p.follow) { model.act("follow") }
-            Text(
-                p.soundfont,
-                color = if (p.hasSoundfont) look.textDim else Warn,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(180.dp).clickable { model.act("soundfont-step", 1) },
-            )
+            val fonts = remember(p.soundfont) { model.engine.soundfonts() }
+            if (fonts.isEmpty()) {
+                Text(
+                    p.soundfont,
+                    color = Warn,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(180.dp),
+                )
+            } else {
+                Choice(fonts, fonts.indexOf(p.soundfont), p.soundfont, modifier = Modifier.width(200.dp)) {
+                    model.engine.pickSoundfont(it.toUInt())
+                    model.refresh()
+                }
+            }
         }
     }
 }
@@ -344,8 +353,13 @@ private fun SettingsDialog(model: Model, host: Host, onClose: () -> Unit) {
                         for (l in row) ToolButton(l.name, active = l.name == p.theme, modifier = Modifier.weight(1f)) { model.act("theme", 0, l.name) }
                     }
                 }
-                Text("TAB SIZE", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
-                Stepper("${p.tabScale}%") { model.act("tab-scale", (p.tabScale + it * 10).coerceIn(60, 200)) }
+                Text("TAB ZOOM", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+                Stepper("${p.tabScale}%") { model.act("tab-scale", (p.tabScale + it * 10).coerceIn(50, 250)) }
+                Text("PAPER (PAGE VIEW)", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+                ButtonRow {
+                    ToolButton("A4", active = p.paper == 0, modifier = Modifier.weight(1f)) { model.act("paper", 0) }
+                    ToolButton("Letter", active = p.paper == 1, modifier = Modifier.weight(1f)) { model.act("paper", 1) }
+                }
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Done", color = look.accent) } },

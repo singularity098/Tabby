@@ -1,23 +1,27 @@
 // Tabby's main window, in Chippy's style.
 //
 // Layout: a slim title bar on top (with the file buttons), the track bar
-// below it, the edit panel down the left, the tab filling the rest, and
-// the transport along the bottom. The settings slide in from the right.
+// below it and the edit bar under that, the file browser down the left,
+// the track and song down the right, the tab (or its pages) in between,
+// and the transport along the bottom. The settings slide in from the
+// right.
 import "../../../assets/fonts/Jost-Light.ttf";
 import "../../../assets/fonts/Jost-Regular.ttf";
 import { Theme, ThemeLook } from "theme.slint";
 import { IconButton, Tips } from "widgets.slint";
 import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
-import { TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow } from "types.slint";
-import { Edit, Tracks, Transport, Files, Prefs } from "state.slint";
+import { TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir } from "types.slint";
+import { Edit, Tracks, Transport, Files, Prefs, Browser } from "state.slint";
 import { TabView } from "tabview.slint";
-import { EditPanel } from "panel.slint";
+import { SidePanel } from "panel.slint";
+import { ToolBar } from "toolbar.slint";
+import { BrowserPanel } from "browser.slint";
 import { TrackBar, TransportBar } from "bars.slint";
 import { SettingsPanel } from "settings.slint";
 import { TuneDialog, InfoDialog } from "dialogs.slint";
 
-export { Theme, IconArt, Edit, Tracks, Transport, Files, Prefs, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow }
+export { Theme, IconArt, Edit, Tracks, Transport, Files, Prefs, Browser, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir }
 
 component ResizeHandle inherits TouchArea {
     in property <string> direction;
@@ -83,11 +87,13 @@ component TopBar inherits Rectangle {
             vertical-alignment: center;
         }
         Rectangle { width: 10px; }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.sidebar-line; weight: 1.6; active: Browser.open; tip: Browser.open ? "Hide the file browser" : "Show the file browser"; clicked => { Browser.set-open(!Browser.open); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.new-line; weight: 1.6; tip: "New song (Ctrl+N)"; clicked => { Files.new(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.folder-line; weight: 1.6; tip: "Open a tab file: Guitar Pro (GP3–GP8, GPX), MusicXML (Ctrl+O)"; clicked => { Files.open(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.import-line; weight: 1.6; tip: "Import a MIDI file or a chiptune as tab (Ctrl+I)"; clicked => { Files.import(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-line; weight: 1.6; tip: "Save (Ctrl+S)"; clicked => { Files.save(); } }
-        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-as-line; weight: 1.6; tip: "Save as: Guitar Pro 5, MusicXML, MIDI or text tab (Ctrl+Shift+S)"; clicked => { Files.save-as(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-as-line; weight: 1.6; tip: "Save as: Guitar Pro 5, MusicXML, MIDI, text tab or PDF (Ctrl+Shift+S)"; clicked => { Files.save-as(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.print-line; weight: 1.6; tip: "Print: the pages as a PDF, opened to print (Ctrl+P)"; clicked => { Files.print(); } }
         Rectangle { width: 6px; }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.undo-line; weight: 1.7; enabled: Edit.can-undo; tip: "Undo (Ctrl+Z)"; clicked => { Edit.undo(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.redo-line; weight: 1.7; enabled: Edit.can-redo; tip: "Redo (Ctrl+Y)"; clicked => { Edit.redo(); } }
@@ -142,11 +148,15 @@ export component MainWindow inherits Window {
     property <bool> docked: !root.fullscreen;
     property <length> top-inset: root.docked ? 44px : 0;
     property <length> track-height: 62px;
-    property <length> bottom-height: 84px;
+    property <length> tool-height: 50px;
+    property <length> bottom-height: 96px;
     property <bool> framed: root.docked && !root.window-maximized;
     property <length> edge-inset: root.framed ? 5px : 0;
     property <length> right-width: min(560px, root.width * 0.9);
-    property <length> panel-width: 330px;
+    property <length> browser-width: Browser.open ? 280px : 0;
+    property <length> side-width: 300px;
+    property <length> body-top: root.top-inset + root.track-height + root.tool-height + 4px;
+    property <length> body-height: root.height - root.body-top - root.bottom-height - 10px;
 
     public function open-settings() { root.right-pos = 1; }
     public function close-settings() { root.right-pos = 0; tab.focus-tab(); }
@@ -159,6 +169,7 @@ export component MainWindow inherits Window {
     FocusScope {
         key-pressed(e) => {
             if e.text == Key.F11 { root.toggle-fullscreen(); return accept; }
+            if (e.modifiers.control || e.modifiers.meta) && (e.text == "p" || e.text == "P") { Files.print(); return accept; }
             if e.text == Key.Escape {
                 if root.right-pos > 0 { root.close-settings(); return accept; }
                 if root.fullscreen { root.toggle-fullscreen(); return accept; }
@@ -176,19 +187,36 @@ export component MainWindow inherits Window {
         done => { tab.focus-tab(); }
     }
 
-    EditPanel {
+    ToolBar {
         x: 14px;
-        y: root.top-inset + root.track-height + 4px;
-        width: root.panel-width;
-        height: root.height - root.top-inset - root.track-height - root.bottom-height - 14px;
+        y: root.top-inset + root.track-height;
+        width: root.width - 28px;
+        height: root.tool-height - 4px;
         done => { tab.focus-tab(); }
     }
 
+    if Browser.open: BrowserPanel {
+        x: 14px;
+        y: root.body-top;
+        width: root.browser-width - 10px;
+        height: root.body-height;
+        done => { tab.focus-tab(); }
+        close => { Browser.set-open(false); tab.focus-tab(); }
+    }
+
     tab := TabView {
-        x: 14px + root.panel-width + 12px;
-        y: root.top-inset + root.track-height + 4px;
-        width: root.width - self.x - 14px;
-        height: root.height - root.top-inset - root.track-height - root.bottom-height - 14px;
+        x: 14px + root.browser-width;
+        y: root.body-top;
+        width: root.width - self.x - root.side-width - 24px;
+        height: root.body-height;
+    }
+
+    SidePanel {
+        x: root.width - root.side-width - 14px;
+        y: root.body-top;
+        width: root.side-width;
+        height: root.body-height;
+        done => { tab.focus-tab(); }
     }
 
     TransportBar {

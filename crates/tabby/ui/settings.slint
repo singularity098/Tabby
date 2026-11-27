@@ -92,9 +92,17 @@ export component SettingsPanel inherits Rectangle {
                         }
                     }
                     SettingRow {
-                        label: "Tab size";
-                        detail: "How far apart the strings and beats are";
+                        label: "Tab zoom";
+                        detail: "How big the tab and its pages are drawn (Ctrl+wheel over the tab)";
                         Stepper { text: Prefs.tab-size; step(d) => { Prefs.tab-size-step(d); } }
+                    }
+                    SettingRow {
+                        label: "Paper";
+                        detail: "The page size of the page view and of printing";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for p[i] in ["A4", "Letter"]: Chip { text: p; selected: Prefs.paper == i; clicked => { Prefs.set-paper(i); } }
+                        }
                     }
                     if !Theme.mobile: SettingRow {
                         label: "Zoom";
@@ -113,7 +121,7 @@ export component SettingsPanel inherits Rectangle {
                         wrap: word-wrap;
                         color: Theme.text-dim;
                         font-size: Theme.font-small;
-                        text: "0–9 a fret on the cursor's string (two quickly: 10–24) · arrows move (Shift: select bars) · Ctrl+Up/Down the note to another string · Alt+Up/Down a half step · Backspace takes the note off, Delete the beat · Insert adds a rest · R rest · Ctrl+1–7 note values (whole … 64th) · + and − longer, shorter · . dotted · T triplet · H hammer/pull · S slide · B bend · V vibrato · P palm mute · I let ring · X dead · G ghost · A accent · N harmonic · L tie · Space play/pause · < and > slower, faster · M metronome · Ctrl+L loop · [ ] SoundFonts · Page Up/Down bars · Ctrl+Insert, Ctrl+Enter, Ctrl+Delete bars · Ctrl+Z/Y undo/redo · Ctrl+C/X/V copy, cut, paste bars · Ctrl+A all bars · Ctrl+N/O/I/S new, open, import, save · Ctrl+plus/minus zoom";
+                        text: "0–9 a fret on the cursor's string (two quickly: 10–24) · arrows move (Shift: select bars) · Ctrl+Up/Down the note to another string · Alt+Up/Down a half step · Backspace takes the note off, Delete the beat · Insert adds a rest · R rest · Ctrl+1–7 note values (whole … 64th) · + and − longer, shorter · . dotted · T triplet · H hammer/pull · S slide · B bend · V vibrato · P palm mute · I let ring · X dead · G ghost · A accent · N harmonic · L tie · Space play/pause · < and > slower, faster · M metronome · Ctrl+L loop · [ ] SoundFonts · Page Up/Down bars · Ctrl+Insert, Ctrl+Enter, Ctrl+Delete bars · Ctrl+Z/Y undo/redo · Ctrl+C/X/V copy, cut, paste bars · Ctrl+A all bars · Ctrl+N/O/I/S new, open, import, save · Ctrl+P print · Ctrl+plus/minus zoom everything · Ctrl+wheel zoom the tab";
                     }
                 }
             }

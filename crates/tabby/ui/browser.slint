@@ -1,0 +1,276 @@
+// The file browser down the left, as in Chippy: the folders added (one
+// tap apart), the folder shown with its path, and what's in it that Tabby
+// reads. Double-clicking a tab file opens it; a MIDI file or chiptune is
+// imported.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { IconButton, TextField, Tip, Chip, MenuItem } from "widgets.slint";
+import { Icon, Icons } from "icons.slint";
+import { Browser } from "state.slint";
+import { FileItem } from "types.slint";
+
+component FileRow inherits Rectangle {
+    in property <FileItem> item;
+    in property <bool> selected;
+    callback select;
+    callback activate;
+    height: 34px;
+    border-radius: 8px;
+    background: root.selected ? #ffffff1c : touch.has-hover ? #ffffff0d : transparent;
+    if root.item.current: Rectangle {
+        x: 0;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 1.5px;
+        background: Theme.paint;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            line: root.item.kind == 0 ? Icons.folder-line : root.item.kind == 1 ? Icons.guitar-line : Icons.chip-line;
+            solid: root.item.kind == 2 ? Icons.chip-solid : "";
+            weight: 1.6;
+            tint: root.item.kind == 0 ? Theme.paint-a : root.item.kind == 1 ? Theme.paint-b : Theme.paint-c;
+        }
+        Text {
+            text: root.item.name;
+            color: root.item.current ? Theme.paint-a : Theme.text;
+            font-size: Theme.font-small + 1px;
+            font-weight: root.item.current ? Theme.regular : Theme.light;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.select(); }
+        double-clicked => { root.activate(); }
+    }
+    Tip {
+        text: root.item.kind == 1 ? "Double-click to open" : root.item.kind == 2 ? "Double-click to import as tab" : "";
+        hover: touch.has-hover && root.item.kind > 0;
+        pressed: touch.pressed;
+    }
+}
+
+export component BrowserPanel inherits Rectangle {
+    callback done;
+    callback close;
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    property <int> serial: Browser.serial;
+    changed serial => { list.viewport-y = 0; }
+    property <int> menu-index: -1;
+
+    public function focus-list() { keys.focus(); }
+
+    function move(d: int) {
+        if Browser.items.length == 0 { return; }
+        Browser.selected = max(0, min(Browser.items.length - 1, Browser.selected + d));
+        if Browser.selected * 34px < -list.viewport-y {
+            list.viewport-y = -Browser.selected * 34px;
+        }
+        if (Browser.selected + 1) * 34px > -list.viewport-y + list.visible-height {
+            list.viewport-y = -((Browser.selected + 1) * 34px - list.visible-height);
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.UpArrow { root.move(-1); return accept; }
+            if e.text == Key.DownArrow { root.move(1); return accept; }
+            if e.text == Key.PageUp { root.move(-10); return accept; }
+            if e.text == Key.PageDown { root.move(10); return accept; }
+            if e.text == Key.Return && Browser.selected >= 0 { Browser.activate(Browser.selected); return accept; }
+            if e.text == Key.Backspace { Browser.up(); return accept; }
+            if e.text == Key.F5 { Browser.refresh(); return accept; }
+            if e.text == Key.Escape { root.done(); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 4px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 20px;
+                    height: 20px;
+                    line: Icons.folder-line;
+                    weight: 1.6;
+                    tint: Theme.paint;
+                }
+                Text {
+                    text: "Files";
+                    font-size: Theme.font;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.up-line; enabled: Browser.can-up; tip: "Up one level (Backspace)"; clicked => { Browser.up(); keys.focus(); } }
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.refresh-line; tip: "Refresh (F5)"; clicked => { Browser.refresh(); } }
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.plus; weight: 2; tip: "Add a folder to the browser"; clicked => { Browser.add-dir(); } }
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.chevron-left; tip: "Hide the file browser"; clicked => { root.close(); } }
+            }
+
+            // The folders added, one tap apart (right-click to take one out).
+            if Browser.dirs.length > 0: Flickable {
+                height: 30px;
+                viewport-width: max(self.width, dir-row.preferred-width);
+                interactive: true;
+                dir-row := HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for d[i] in Browser.dirs: Rectangle {
+                        height: 30px;
+                        width: chip-text.preferred-width + 22px;
+                        border-radius: 15px;
+                        background: d.current ? Theme.paint : dt.pressed ? Theme.pressed : Theme.surface-2;
+                        border-width: d.current ? 0 : 1px;
+                        border-color: dt.has-hover ? Theme.border-hover : Theme.border;
+                        chip-text := Text {
+                            text: d.label;
+                            color: d.current ? Theme.on-paint : Theme.text;
+                            font-size: Theme.font-small;
+                            font-weight: Theme.regular;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        dt := TouchArea {
+                            clicked => { Browser.go-dir(i); keys.focus(); }
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                                    root.menu-index = i;
+                                    dir-menu.show();
+                                }
+                            }
+                        }
+                        Tip { text: d.path + " (right-click to take it out)"; hover: dt.has-hover; pressed: dt.pressed; }
+                    }
+                }
+            }
+
+            // The path, each level clickable.
+            Rectangle {
+                height: 30px;
+                border-radius: 8px;
+                background: Theme.surface-2;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                clip: true;
+                Flickable {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    viewport-width: max(self.width, crumb-row.preferred-width);
+                    viewport-x: min(0, self.width - crumb-row.preferred-width);
+                    interactive: true;
+                    crumb-row := HorizontalLayout {
+                        spacing: 0;
+                        alignment: start;
+                        for c[i] in Browser.crumbs: HorizontalLayout {
+                            spacing: 0;
+                            if i > 0: Text {
+                                text: "/";
+                                color: Theme.text-faint;
+                                font-size: Theme.font-small;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: crumb.preferred-width + 8px;
+                                border-radius: 5px;
+                                background: ct.has-hover ? #ffffff14 : transparent;
+                                crumb := Text {
+                                    text: c.label;
+                                    color: i == Browser.crumbs.length - 1 ? Theme.text : ct.has-hover ? Theme.paint-a : Theme.text-dim;
+                                    font-size: Theme.font-small;
+                                    font-weight: i == Browser.crumbs.length - 1 ? Theme.regular : Theme.light;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                                ct := TouchArea { clicked => { Browser.go(c.path); keys.focus(); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            TextField {
+                icon: Icons.filter-line;
+                placeholder: "Filter";
+                text <=> Browser.filter;
+                edited(t) => { Browser.set-filter(t); }
+                escape => {
+                    if self.text != "" { self.text = ""; Browser.set-filter(""); } else { keys.focus(); }
+                }
+                accepted => {
+                    if Browser.items.length > 0 {
+                        if Browser.selected < 0 { Browser.selected = 0; }
+                        keys.focus();
+                    }
+                }
+                down => { if Browser.selected < 0 { Browser.selected = 0; } keys.focus(); }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                list := ListView {
+                    for item[i] in Browser.items: FileRow {
+                        item: item;
+                        selected: i == Browser.selected;
+                        select => { Browser.selected = i; keys.focus(); }
+                        activate => { Browser.activate(i); }
+                    }
+                }
+                if Browser.items.length == 0: Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: Browser.dirs.length == 0 && Browser.path == "" ? "Add a folder of tab files with +"
+                        : Browser.filter != "" ? "Nothing matches \"" + Browser.filter + "\"" : "No tab files, MIDI files or chiptunes here";
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: Browser.status;
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
+                font-weight: Theme.regular;
+                overflow: elide;
+            }
+        }
+    }
+
+    dir-menu := PopupWindow {
+        x: 10px;
+        y: 50px;
+        width: 220px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000000a0;
+            VerticalLayout {
+                padding: 6px;
+                MenuItem { text: "Take out of the browser"; clicked => { dir-menu.close(); Browser.remove-dir(root.menu-index); } }
+            }
+        }
+    }
+}

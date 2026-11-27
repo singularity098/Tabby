@@ -1,5 +1,5 @@
 // What the window shows and what it asks of Rust, by area.
-import { TrackItem, RowItem, EffectRow } from "types.slint";
+import { TrackItem, RowItem, EffectRow, EffectItem, FxGroupItem, FileItem, Crumb, LibDir } from "types.slint";
 
 // The tab and the editor.
 export global Edit {
@@ -21,6 +21,30 @@ export global Edit {
     in property <length> play-x;
     // Bumped to scroll the cursor's row into view.
     in property <int> reveal;
+    // Where the cursor's row is down the sheet (for scrolling to it).
+    in property <length> cursor-row-y;
+    // The zoom: everything Rust hands over is already scaled; sizes in
+    // the view are multiplied by it.
+    in property <float> scale: 1;
+    // Pages (else one sheet as wide as the view), and how wide a page is.
+    in property <bool> page-mode;
+    in property <length> page-width;
+    // What shows: the staff, the tab.
+    in property <bool> show-staff;
+    in property <bool> show-tab: true;
+    // The top and bottom of the staves shown, in a row.
+    in property <length> view-top;
+    in property <length> view-bottom;
+    // Where a row starts (the page's margin).
+    in property <length> left;
+    in property <length> sp: 8px;
+    // 0 pages, 1 screen.
+    in property <int> view-mode;
+    // 0 staff and tab, 1 tab, 2 staff.
+    in property <int> notation;
+    callback set-view-mode(int);
+    callback set-notation(int);
+    callback zoom-tab(int);
 
     // The note value of the cursor's beat (1 whole ... 64), its dots, its
     // tuplet (1 none), and whether it is a rest.
@@ -37,6 +61,10 @@ export global Edit {
     in property <int> dynamic: -1;
     in property <[EffectRow]> note-effects;
     in property <[EffectRow]> beat-effects;
+    in property <[FxGroupItem]> fx-groups;
+    in property <[EffectItem]> fx-toggles;
+    in property <[EffectItem]> beat-toggles;
+    callback pick-fx(string, int);
     in property <string> beat-text;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -141,6 +169,10 @@ export global Transport {
     in property <bool> follow: true;
     in property <string> soundfont;
     in property <bool> has-soundfont;
+    in property <[string]> soundfonts;
+    in property <int> soundfont-index: -1;
+    callback pick-soundfont(int);
+    callback choose-soundfont-dir();
     in property <float> volume: 0.8;
     callback play-pause();
     callback stop();
@@ -148,6 +180,7 @@ export global Transport {
     callback next-bar();
     callback set-speed(int);
     callback step-speed(int);
+    callback reset-speed();
     callback toggle-loop();
     callback toggle-metronome();
     callback toggle-count-in();
@@ -180,6 +213,7 @@ export global Files {
     callback save();
     callback save-as();
     callback export-text();
+    callback print();
     callback open-recent(int);
     callback pick-tune(int);
     callback set-info(string, string);
@@ -196,6 +230,8 @@ export global Prefs {
     in property <string> tab-size;
     in property <string> zoom;
     in property <bool> native-wayland;
+    in property <int> paper;
+    callback set-paper(int);
     callback set-theme(int);
     callback choose-soundfont-dir();
     callback choose-soundfont-file();
@@ -204,4 +240,27 @@ export global Prefs {
     callback tab-size-step(int);
     callback zoom-step(int);
     callback toggle-native-wayland();
+}
+
+// The file browser down the left: the folders added, and the folder shown.
+export global Browser {
+    in property <[LibDir]> dirs;
+    in property <[FileItem]> items;
+    in property <[Crumb]> crumbs;
+    in property <string> path;
+    in property <bool> can-up;
+    in property <string> status;
+    in-out property <int> selected: -1;
+    in-out property <string> filter;
+    in property <int> serial;
+    in-out property <bool> open: true;
+    callback activate(int);
+    callback up();
+    callback refresh();
+    callback go(string);
+    callback go-dir(int);
+    callback add-dir();
+    callback remove-dir(int);
+    callback set-filter(string);
+    callback set-open(bool);
 }

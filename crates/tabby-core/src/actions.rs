@@ -231,6 +231,30 @@ impl Session {
             }
             "speed" => self.set_speed(SPEEDS[arg.clamp(0, SPEEDS.len() as i32 - 1) as usize]),
             "speed-step" => self.step_speed(arg > 0),
+            "speed-reset" => self.set_speed(1.0),
+            "view-mode" => {
+                self.settings.page_view = arg == 0;
+                self.settings.save();
+            }
+            "notation" => {
+                let (staff, tab) = match arg {
+                    1 => (false, true),
+                    2 => (true, false),
+                    _ => (true, true),
+                };
+                self.settings.show_staff = staff;
+                self.settings.show_tab = tab;
+                self.settings.save();
+            }
+            "paper" => {
+                self.settings.paper = if arg == 1 { "Letter" } else { "A4" }.into();
+                self.settings.save();
+            }
+            "pick-fx" => {
+                if let Some(g) = crate::view::FxGroup::by_id(text) {
+                    g.pick(&mut self.editor, arg.max(0) as usize);
+                }
+            }
             "loop" => {
                 let on = !self.looping;
                 self.set_looping(on);
@@ -255,7 +279,7 @@ impl Session {
                 self.settings.save();
             }
             "tab-scale" => {
-                self.settings.tab_scale = (arg as f32 / 100.0).clamp(0.6, 2.0);
+                self.settings.tab_scale = (arg as f32 / 100.0).clamp(0.5, 2.5);
                 self.settings.save();
             }
             "new" => self.new_document(),

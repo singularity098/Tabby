@@ -53,6 +53,154 @@ pub const BEAT_EFFECTS: [(Effect, &str); 9] = [
     (Effect::Pop, "Pop"),
 ];
 
+/// Effects that exclude each other, picked from one list (none first).
+#[derive(Clone, Copy, Debug)]
+pub struct FxGroup {
+    pub id: &'static str,
+    /// Shown when none is chosen.
+    pub label: &'static str,
+    pub none: &'static str,
+    pub items: &'static [(Effect, &'static str)],
+    /// Of the whole beat (else of the note).
+    pub beat: bool,
+}
+
+pub const FX_GROUPS: [FxGroup; 7] = [
+    FxGroup {
+        id: "slide",
+        label: "Slide",
+        none: "No slide",
+        items: &[
+            (Effect::Slide, "Legato slide"),
+            (Effect::ShiftSlide, "Shift slide"),
+            (Effect::SlideInBelow, "Slide in from below ↗"),
+            (Effect::SlideInAbove, "Slide in from above ↘"),
+            (Effect::SlideOutDown, "Slide out down ↘"),
+            (Effect::SlideOutUp, "Slide out up ↗"),
+        ],
+        beat: false,
+    },
+    FxGroup {
+        id: "bend",
+        label: "Bend",
+        none: "No bend",
+        items: &[
+            (Effect::Bend, "Bend: full"),
+            (Effect::BendHalf, "Bend: ½"),
+            (Effect::BendRelease, "Bend and release"),
+            (Effect::PreBend, "Pre-bend and release"),
+        ],
+        beat: false,
+    },
+    FxGroup {
+        id: "harmonic",
+        label: "Harmonic",
+        none: "No harmonic",
+        items: &[
+            (Effect::Harmonic, "Natural harmonic"),
+            (Effect::ArtificialHarmonic, "Artificial harmonic (A.H.)"),
+            (Effect::PinchHarmonic, "Pinch harmonic (P.H.)"),
+            (Effect::TappedHarmonic, "Tapped harmonic (T.H.)"),
+        ],
+        beat: false,
+    },
+    FxGroup {
+        id: "accent",
+        label: "Accent",
+        none: "No accent",
+        items: &[
+            (Effect::Accent, "Accent >"),
+            (Effect::HeavyAccent, "Heavy accent ^"),
+        ],
+        beat: false,
+    },
+    FxGroup {
+        id: "strum",
+        label: "Strum",
+        none: "No strum",
+        items: &[
+            (Effect::StrokeDown, "Strum down ↓"),
+            (Effect::StrokeUp, "Strum up ↑"),
+        ],
+        beat: true,
+    },
+    FxGroup {
+        id: "pick",
+        label: "Pick",
+        none: "No pick stroke",
+        items: &[
+            (Effect::PickDown, "Downstroke ⊓"),
+            (Effect::PickUp, "Upstroke V"),
+        ],
+        beat: true,
+    },
+    FxGroup {
+        id: "technique",
+        label: "Tap/slap",
+        none: "None",
+        items: &[
+            (Effect::Tap, "Tap"),
+            (Effect::Slap, "Slap"),
+            (Effect::Pop, "Pop"),
+        ],
+        beat: true,
+    },
+];
+
+/// The note's effects that go on and off on their own.
+pub const FX_TOGGLES: [(Effect, &str); 11] = [
+    (Effect::Hammer, "H/P"),
+    (Effect::Vibrato, "Vibrato"),
+    (Effect::Tie, "Tie"),
+    (Effect::PalmMute, "P.M."),
+    (Effect::LetRing, "Let ring"),
+    (Effect::Dead, "Dead ×"),
+    (Effect::Ghost, "Ghost ( )"),
+    (Effect::Staccato, "Staccato"),
+    (Effect::Tremolo, "Trem. pick"),
+    (Effect::Trill, "Trill"),
+    (Effect::Grace, "Grace"),
+];
+
+/// The beat's effects that go on and off on their own.
+pub const BEAT_TOGGLES: [(Effect, &str); 2] =
+    [(Effect::FadeIn, "Fade in"), (Effect::Dip, "W/bar dip")];
+
+impl FxGroup {
+    pub fn by_id(id: &str) -> Option<&'static FxGroup> {
+        FX_GROUPS.iter().find(|g| g.id == id)
+    }
+
+    /// Which is on (1 the first item), 0 for none.
+    pub fn current(&self, e: &crate::Editor) -> usize {
+        self.items
+            .iter()
+            .position(|(fx, _)| e.is_on(*fx))
+            .map_or(0, |i| i + 1)
+    }
+
+    /// The list: none, then the items.
+    pub fn names(&self) -> Vec<String> {
+        std::iter::once(self.none.to_string())
+            .chain(self.items.iter().map(|i| i.1.to_string()))
+            .collect()
+    }
+
+    /// Picks item `index` (0 none) for the cursor's note or beat.
+    pub fn pick(&self, e: &mut crate::Editor, index: usize) {
+        let cur = self.current(e);
+        if index == cur {
+            return;
+        }
+        if cur > 0 {
+            e.toggle(self.items[cur - 1].0);
+        }
+        if index > 0 && index <= self.items.len() {
+            e.toggle(self.items[index - 1].0);
+        }
+    }
+}
+
 /// The key signatures offered (index: sharps + 7).
 pub fn key_names() -> Vec<String> {
     const MAJ: [&str; 15] = [
@@ -206,6 +354,15 @@ pub struct PanelView {
     pub audition: bool,
     pub theme: String,
     pub tab_scale: i32,
+    /// 0 pages, 1 screen.
+    pub view_mode: i32,
+    /// 0 staff and tab, 1 tab, 2 staff.
+    pub notation: i32,
+    /// 0 A4, 1 Letter.
+    pub paper: i32,
+    /// Effects that exclude each other: (id, label, names (none first),
+    /// which is on, of the beat).
+    pub fx_groups: Vec<(String, String, Vec<String>, i32, bool)>,
 }
 
 impl Session {
@@ -366,6 +523,25 @@ impl Session {
             audition: self.settings.audition,
             theme: self.settings.theme.clone(),
             tab_scale: (self.settings.tab_scale * 100.0).round() as i32,
+            view_mode: if self.settings.page_view { 0 } else { 1 },
+            notation: match (self.settings.show_staff, self.settings.show_tab) {
+                (true, true) => 0,
+                (false, _) => 1,
+                (true, false) => 2,
+            },
+            paper: (self.settings.page() == crate::layout::Page::LETTER) as i32,
+            fx_groups: FX_GROUPS
+                .iter()
+                .map(|g| {
+                    (
+                        g.id.to_string(),
+                        g.label.to_string(),
+                        g.names(),
+                        g.current(&self.editor) as i32,
+                        g.beat,
+                    )
+                })
+                .collect(),
         }
     }
 }

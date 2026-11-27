@@ -176,3 +176,47 @@ mod tests {
         );
     }
 }
+
+/// A file or folder in the file browser.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    pub dir: bool,
+    pub kind: Kind,
+}
+
+/// What's in a folder that Tabby can use: its folders, then the files it
+/// opens or imports, each by name (case aside). Hidden ones are left out.
+pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
+    let rd = std::fs::read_dir(dir).map_err(|e| anyhow!("can't read {}: {e}", dir.display()))?;
+    let mut out: Vec<Entry> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let is_dir = std::fs::metadata(&path)
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
+            let kind = if is_dir { Kind::Unknown } else { kind(&path) };
+            if !is_dir && kind == Kind::Unknown {
+                return None;
+            }
+            Some(Entry {
+                path,
+                name,
+                dir: is_dir,
+                kind,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.dir
+            .cmp(&a.dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
