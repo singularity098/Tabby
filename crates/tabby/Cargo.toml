@@ -1,0 +1,43 @@
+[package]
+name = "tabby"
+description = "A guitar tablature editor: Guitar Pro and MusicXML opened, edited, played through a SoundFont and saved; MIDI files and chiptunes imported as tab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tabby"
+path = "src/main.rs"
+
+[features]
+default = ["skia", "import"]
+# Skia antialiases curves and thin lines far better than femtovg (as in
+# Chippy). Build with `--no-default-features --features import` to use
+# femtovg only, e.g. where Skia's prebuilt binaries cannot be downloaded.
+skia = ["slint/renderer-skia-opengl"]
+import = ["tabby-core/import"]
+
+[dependencies]
+tabby-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+slint = { version = "~1.14", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+    "unstable-winit-030",
+] }
+# The system's file pickers and message boxes (XDG portal on Linux).
+rfd = "0.15"
+
+[build-dependencies]
+slint-build = "~1.14"
+embed-resource = "3"

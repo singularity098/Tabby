@@ -3,7 +3,9 @@ resolver = "2"
 members = [
     "crates/tablature",
     "crates/tabby-core",
+    "crates/tabby",
 ]
+default-members = ["crates/tabby"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,7 +16,7 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 tablature = { path = "crates/tablature" }
-tabby-core = { path = "crates/tabby-core" }
+tabby-core = { path = "crates/tabby-core", default-features = false }
 # MIDI files and chiptunes imported as tab: that code lives in Chippy.
 chippy-tab = { git = "https://github.com/singularity098/Chippy", branch = "main", default-features = false }
 anyhow = "1"

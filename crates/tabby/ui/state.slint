@@ -1,0 +1,207 @@
+// What the window shows and what it asks of Rust, by area.
+import { TrackItem, RowItem, EffectRow } from "types.slint";
+
+// The tab and the editor.
+export global Edit {
+    in property <[RowItem]> rows;
+    // The strings' names, lowest first.
+    in property <[string]> string-names;
+    in property <length> gap: 15px;
+    in property <length> above: 58px;
+    in property <length> label: 24px;
+    in property <length> content-height;
+    in property <length> row-height: 120px;
+    // The cursor: its row, its beat (x, width) and string (0 the lowest).
+    in property <int> cursor-row;
+    in property <length> cursor-x;
+    in property <length> cursor-w: 20px;
+    in property <int> cursor-string;
+    // The playhead (-1: not shown).
+    in property <int> play-row: -1;
+    in property <length> play-x;
+    // Bumped to scroll the cursor's row into view.
+    in property <int> reveal;
+
+    // The note value of the cursor's beat (1 whole ... 64), its dots, its
+    // tuplet (1 none), and whether it is a rest.
+    in property <int> base: 4;
+    in property <int> dots;
+    in property <int> tuplet: 1;
+    in property <bool> rest: true;
+    in property <int> voice;
+    // "String 2 · fret 5 · C#4", or what the cursor is on.
+    in property <string> where;
+    in property <string> note-info;
+    in property <bool> has-note;
+    // 0 ppp ... 7 fff, -1 none.
+    in property <int> dynamic: -1;
+    in property <[EffectRow]> note-effects;
+    in property <[EffectRow]> beat-effects;
+    in property <string> beat-text;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> has-clip;
+    in property <bool> has-selection;
+
+    // The bar.
+    in property <[string]> signatures;
+    in property <int> signature;
+    in property <string> tempo;
+    in property <bool> repeat-open;
+    in property <int> repeat-times;
+    in property <string> endings;
+    in property <string> marker;
+    in property <[string]> keys;
+    in property <int> key;
+    in property <bool> swing;
+    in property <string> bar-info;
+
+    // From the tab: its width (to lay it out), keys, clicks.
+    callback set-width(length);
+    callback handle-key(string, bool, bool, bool) -> bool;
+    callback click(length, length, bool, bool);
+    callback double-click(length, length);
+    // From the panel.
+    callback set-base(int);
+    callback toggle-dot(int);
+    callback set-tuplet(int);
+    callback make-rest();
+    callback set-dynamic(int);
+    callback effect(string);
+    callback set-text(string);
+    callback set-voice(int);
+    callback transpose(int);
+    callback move-string(bool);
+    callback undo();
+    callback redo();
+    callback copy();
+    callback cut();
+    callback paste();
+    callback delete-beat();
+    callback insert-beat();
+    callback set-signature(int);
+    callback set-tempo(string);
+    callback toggle-repeat-open();
+    callback set-repeat-times(int);
+    callback set-endings(string);
+    callback set-marker(string);
+    callback set-key(int);
+    callback toggle-swing();
+    callback insert-bar();
+    callback append-bar();
+    callback delete-bars();
+    callback clear-bars();
+}
+
+// The tracks along the top, and the cursor's track in the panel.
+export global Tracks {
+    in property <[TrackItem]> items;
+    in property <int> current;
+    in property <string> name;
+    in property <[string]> programs;
+    in property <int> program;
+    in property <[string]> tunings;
+    in property <int> tuning: -1;
+    in property <string> tuning-text;
+    in property <int> capo;
+    in property <int> strings;
+    in property <bool> drums;
+    in property <float> volume;
+    in property <float> pan;
+    callback select(int);
+    callback toggle-mute(int);
+    callback toggle-solo(int);
+    callback add(int);
+    callback remove(int);
+    callback move(int, bool);
+    callback rename(string);
+    callback set-program(int);
+    callback set-tuning(int, bool);
+    callback string-step(int, int);
+    callback capo-step(int);
+    callback add-string(bool);
+    callback remove-string(bool);
+    callback set-volume(float);
+    callback set-pan(float);
+}
+
+// Playing.
+export global Transport {
+    // 0 stopped/paused, 1 playing, 2 counting in.
+    in property <int> state;
+    in property <string> position;
+    in property <string> time;
+    in property <float> progress;
+    in property <[string]> speeds;
+    in property <int> speed;
+    in property <string> speed-text;
+    in property <bool> looping;
+    in property <bool> metronome;
+    in property <bool> count-in;
+    in property <bool> follow: true;
+    in property <string> soundfont;
+    in property <bool> has-soundfont;
+    in property <float> volume: 0.8;
+    callback play-pause();
+    callback stop();
+    callback prev-bar();
+    callback next-bar();
+    callback set-speed(int);
+    callback step-speed(int);
+    callback toggle-loop();
+    callback toggle-metronome();
+    callback toggle-count-in();
+    callback toggle-follow();
+    callback cycle-soundfont(int);
+    callback set-volume(float);
+    callback seek(float);
+}
+
+// Files and the song's details.
+export global Files {
+    in property <[string]> recent;
+    // Importing a file holding several tunes: which one.
+    in property <[string]> tunes;
+    in-out property <bool> tunes-shown;
+    in property <string> tunes-file;
+    in-out property <bool> info-shown;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> artist;
+    in property <string> album;
+    in property <string> music;
+    in property <string> words;
+    in property <string> tab-by;
+    in property <string> copyright;
+    in property <string> format;
+    callback new();
+    callback open();
+    callback import();
+    callback save();
+    callback save-as();
+    callback export-text();
+    callback open-recent(int);
+    callback pick-tune(int);
+    callback set-info(string, string);
+}
+
+// The settings panel.
+export global Prefs {
+    in property <[string]> themes;
+    in property <int> theme;
+    in property <string> soundfont-dir;
+    in property <[string]> soundfonts;
+    in property <int> soundfont: -1;
+    in property <bool> audition;
+    in property <string> tab-size;
+    in property <string> zoom;
+    in property <bool> native-wayland;
+    callback set-theme(int);
+    callback choose-soundfont-dir();
+    callback choose-soundfont-file();
+    callback pick-soundfont(int);
+    callback toggle-audition();
+    callback tab-size-step(int);
+    callback zoom-step(int);
+    callback toggle-native-wayland();
+}

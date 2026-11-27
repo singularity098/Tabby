@@ -1,0 +1,297 @@
+// Tabby's main window, in Chippy's style.
+//
+// Layout: a slim title bar on top (with the file buttons), the track bar
+// below it, the edit panel down the left, the tab filling the rest, and
+// the transport along the bottom. The settings slide in from the right.
+import "../../../assets/fonts/Jost-Light.ttf";
+import "../../../assets/fonts/Jost-Regular.ttf";
+import { Theme, ThemeLook } from "theme.slint";
+import { IconButton, Tips } from "widgets.slint";
+import { Icon, Icons, IconArt } from "icons.slint";
+import { TooltipLayer } from "tooltip.slint";
+import { TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow } from "types.slint";
+import { Edit, Tracks, Transport, Files, Prefs } from "state.slint";
+import { TabView } from "tabview.slint";
+import { EditPanel } from "panel.slint";
+import { TrackBar, TransportBar } from "bars.slint";
+import { SettingsPanel } from "settings.slint";
+import { TuneDialog, InfoDialog } from "dialogs.slint";
+
+export { Theme, IconArt, Edit, Tracks, Transport, Files, Prefs, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow }
+
+component ResizeHandle inherits TouchArea {
+    in property <string> direction;
+    callback start(string);
+    mouse-cursor: root.direction == "n" || root.direction == "s" ? ns-resize
+        : root.direction == "e" || root.direction == "w" ? ew-resize
+        : root.direction == "nw" || root.direction == "se" ? nwse-resize
+        : nesw-resize;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            root.start(root.direction);
+        }
+    }
+}
+
+component TopBar inherits Rectangle {
+    in property <bool> maximized;
+    in property <bool> fullscreen;
+    in property <string> subtitle;
+    callback start-drag;
+    callback toggle-maximize;
+    callback minimize;
+    callback close-window;
+    callback toggle-fullscreen;
+    callback open-settings;
+    background: #00000066;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    TouchArea {
+        property <bool> armed;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left {
+                if e.kind == PointerEventKind.down { self.armed = true; }
+                if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { self.armed = false; }
+            }
+        }
+        moved => {
+            if self.armed && self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                self.armed = false;
+                root.start-drag();
+            }
+        }
+        double-clicked => { self.armed = false; root.toggle-maximize(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 4px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            line: Icons.tabby-line;
+            solid: Icons.tabby-solid;
+            weight: 1.5;
+            tint: Theme.paint;
+        }
+        Text {
+            text: "Tabby";
+            font-size: Theme.font + 1px;
+            font-weight: Theme.regular;
+            letter-spacing: 1px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Rectangle { width: 10px; }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.new-line; weight: 1.6; tip: "New song (Ctrl+N)"; clicked => { Files.new(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.folder-line; weight: 1.6; tip: "Open a tab file: Guitar Pro (GP3–GP8, GPX), MusicXML (Ctrl+O)"; clicked => { Files.open(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.import-line; weight: 1.6; tip: "Import a MIDI file or a chiptune as tab (Ctrl+I)"; clicked => { Files.import(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-line; weight: 1.6; tip: "Save (Ctrl+S)"; clicked => { Files.save(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-as-line; weight: 1.6; tip: "Save as: Guitar Pro 5, MusicXML, MIDI or text tab (Ctrl+Shift+S)"; clicked => { Files.save-as(); } }
+        Rectangle { width: 6px; }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.undo-line; weight: 1.7; enabled: Edit.can-undo; tip: "Undo (Ctrl+Z)"; clicked => { Edit.undo(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.redo-line; weight: 1.7; enabled: Edit.can-redo; tip: "Redo (Ctrl+Y)"; clicked => { Edit.redo(); } }
+        Text {
+            text: root.subtitle;
+            font-size: Theme.font-small;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.6; tip: "Settings"; clicked => { root.open-settings(); } }
+        if !Theme.mobile: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.fullscreen ? Icons.fullscreen-exit-line : Icons.fullscreen-line; tip: root.fullscreen ? "Leave fullscreen (F11)" : "Fullscreen (F11)"; clicked => { root.toggle-fullscreen(); } }
+        if !Theme.mobile && !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.minimize-line; tip: "Minimise"; clicked => { root.minimize(); } }
+        if !Theme.mobile && !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.maximized ? Icons.restore-line : Icons.maximize-line; weight: 1.6; tip: root.maximized ? "Restore" : "Maximise"; clicked => { root.toggle-maximize(); } }
+        if !Theme.mobile: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.close; tip: "Quit"; clicked => { root.close-window(); } }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: root.subtitle == "" ? "Tabby" : "Tabby — " + root.subtitle;
+    no-frame: true;
+    icon: @image-url("../../../assets/tabby-icon.svg");
+    background: Theme.bg;
+    min-width: 900px / max(1, root.zoom);
+    min-height: 560px / max(1, root.zoom);
+    preferred-width: 1400px;
+    preferred-height: 860px;
+    default-font-size: Theme.font;
+    default-font-family: "Jost";
+    default-font-weight: Theme.light;
+
+    in property <bool> fullscreen;
+    in property <bool> window-maximized;
+    in property <float> zoom: 1;
+    in-out property <string> toast;
+    in property <bool> toast-error;
+    in property <string> subtitle;
+    in property <[string]> theme-names: Theme.names;
+    in-out property <float> right-pos: 0;
+
+    callback start-drag;
+    callback start-resize(string);
+    callback minimize-window;
+    callback toggle-maximize;
+    callback close-window;
+    callback toggle-fullscreen;
+    callback zoom-by(int);
+    callback pointer-at(length, length);
+
+    property <bool> docked: !root.fullscreen;
+    property <length> top-inset: root.docked ? 44px : 0;
+    property <length> track-height: 62px;
+    property <length> bottom-height: 84px;
+    property <bool> framed: root.docked && !root.window-maximized;
+    property <length> edge-inset: root.framed ? 5px : 0;
+    property <length> right-width: min(560px, root.width * 0.9);
+    property <length> panel-width: 330px;
+
+    public function open-settings() { root.right-pos = 1; }
+    public function close-settings() { root.right-pos = 0; tab.focus-tab(); }
+    public function focus-tab() { tab.focus-tab(); }
+    changed right-pos => { Tips.hide(); }
+
+    init => { tab.focus-tab(); }
+
+    // Keys the tab doesn't take (when focus is elsewhere).
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.F11 { root.toggle-fullscreen(); return accept; }
+            if e.text == Key.Escape {
+                if root.right-pos > 0 { root.close-settings(); return accept; }
+                if root.fullscreen { root.toggle-fullscreen(); return accept; }
+            }
+            if Edit.handle-key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.shift, e.modifiers.alt) { return accept; }
+            reject
+        }
+    }
+
+    TrackBar {
+        x: 14px;
+        y: root.top-inset + 8px;
+        width: root.width - 28px;
+        height: root.track-height - 10px;
+        done => { tab.focus-tab(); }
+    }
+
+    EditPanel {
+        x: 14px;
+        y: root.top-inset + root.track-height + 4px;
+        width: root.panel-width;
+        height: root.height - root.top-inset - root.track-height - root.bottom-height - 14px;
+        done => { tab.focus-tab(); }
+    }
+
+    tab := TabView {
+        x: 14px + root.panel-width + 12px;
+        y: root.top-inset + root.track-height + 4px;
+        width: root.width - self.x - 14px;
+        height: root.height - root.top-inset - root.track-height - root.bottom-height - 14px;
+    }
+
+    TransportBar {
+        y: root.height - root.bottom-height;
+        height: root.bottom-height;
+    }
+
+    if root.docked: TopBar {
+        y: 0;
+        height: root.top-inset;
+        maximized: root.window-maximized;
+        subtitle: root.subtitle;
+        start-drag => { root.start-drag(); }
+        toggle-maximize => { root.toggle-maximize(); }
+        minimize => { root.minimize-window(); }
+        close-window => { root.close-window(); }
+        toggle-fullscreen => { root.toggle-fullscreen(); }
+        open-settings => { root.open-settings(); }
+    }
+    if root.fullscreen: IconButton {
+        x: root.width - 46px;
+        y: 6px;
+        size: 34px;
+        icon-size: 18px;
+        icon: Icons.fullscreen-exit-line;
+        tip: "Leave fullscreen (F11)";
+        clicked => { root.toggle-fullscreen(); }
+    }
+
+    // The settings, over everything.
+    if root.right-pos > 0: Rectangle {
+        background: Colors.rgba(0, 0, 0, 0.55 * root.right-pos);
+        TouchArea { clicked => { root.close-settings(); } }
+    }
+    SettingsPanel {
+        y: root.top-inset;
+        width: root.right-width;
+        height: root.height - root.top-inset;
+        x: root.width - root.right-pos * root.right-width;
+        visible: root.right-pos > 0;
+        animate x { duration: Theme.slide; easing: ease-out; }
+        close => { root.close-settings(); }
+    }
+
+    if root.toast != "": Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - root.bottom-height - self.height - 16px;
+        width: min(root.width - 40px, toast-text.preferred-width + 40px);
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: root.toast-error ? Theme.danger : Theme.border-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        toast-text := Text {
+            text: root.toast;
+            color: root.toast-error ? Theme.danger.brighter(40%) : Theme.text;
+            font-size: Theme.font-small + 1px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea { clicked => { root.toast = ""; } }
+    }
+
+    if Files.tunes-shown: TuneDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if Files.info-shown: InfoDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if root.framed: Rectangle {
+        property <length> b: root.edge-inset;
+        property <length> c: 14px;
+        ResizeHandle { direction: "n"; x: parent.c; y: 0; width: root.width - 2 * parent.c; height: parent.b; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "s"; x: parent.c; y: root.height - parent.b; width: root.width - 2 * parent.c; height: parent.b; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "w"; x: 0; y: parent.c; width: parent.b; height: root.height - 2 * parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "e"; x: root.width - parent.b; y: parent.c; width: parent.b; height: root.height - 2 * parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "nw"; x: 0; y: 0; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "ne"; x: root.width - parent.c; y: 0; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "sw"; x: 0; y: root.height - parent.c; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "se"; x: root.width - parent.c; y: root.height - parent.c; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+    }
+
+    TooltipLayer {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if Theme.scanlines: Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: @image-url("../../../assets/scanlines.png");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        accessible-role: none;
+    }
+}

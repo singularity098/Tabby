@@ -472,14 +472,6 @@ pub fn layout(
                     tick += b.dur.ticks();
                 }
             }
-            if let Some(mk) = &head.marker {
-                row.texts.push(TextMark {
-                    x: bar_x + 4.0,
-                    lane: 3,
-                    text: mk.clone(),
-                    until: 0.0,
-                });
-            }
             let w = end_x + nat.tail - bar_x;
             row.bars.push(BarBox {
                 x: bar_x,

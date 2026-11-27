@@ -388,6 +388,24 @@ impl Player {
     }
 }
 
+#[cfg(test)]
+impl Player {
+    /// Renders `frames` frames as the sound output would (for tests).
+    fn render_offline(&self, frames: usize) -> (Vec<f32>, f64) {
+        self.with(|e| {
+            let mut out = Vec::new();
+            let mut left = frames;
+            while left > 0 {
+                let n = left.min(1024);
+                e.render(n);
+                out.extend_from_slice(&e.left[..n]);
+                left -= n;
+            }
+            (out, e.pos)
+        })
+    }
+}
+
 impl Default for Player {
     fn default() -> Self {
         Player::new()
@@ -507,4 +525,42 @@ pub fn clicks(doc: &tablature::doc::Document, perf: &Performance) -> Vec<(f64, b
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tablature::doc::{perform, Beat, Document, Duration, Note};
+
+    #[test]
+    fn plays_through_a_soundfont_at_any_speed() {
+        let path = std::path::Path::new("/usr/share/sounds/sf2/TimGM6mb.sf2");
+        if !path.exists() {
+            eprintln!("no test SoundFont; skipped");
+            return;
+        }
+        let mut d = Document::new();
+        d.tracks[0].bars[0].voices[0] = vec![Beat {
+            dur: Duration::new(1),
+            notes: vec![Note::new(0, 0)],
+            ..Default::default()
+        }];
+        let perf = perform(&d);
+        let p = Player::new();
+        p.set_soundfont(Some(load_soundfont(path).unwrap()));
+        p.load(&perf, &clicks(&d, &perf));
+        p.play();
+        let rate = p.with(|e| e.rate) as usize;
+        let (a, pos) = p.render_offline(rate / 2);
+        assert!(a.iter().any(|s| s.abs() > 0.001), "silent");
+        assert!((pos - 500.0).abs() < 5.0, "{pos}");
+        p.set_speed(0.5);
+        let (_, pos2) = p.render_offline(rate / 2);
+        assert!((pos2 - 750.0).abs() < 5.0, "{pos2}");
+        // Muted: no new notes.
+        p.seek(0.0);
+        p.set_audible(vec![false]);
+        let (b, _) = p.render_offline(rate / 4);
+        assert!(b.iter().all(|s| s.abs() < 0.001));
+    }
 }

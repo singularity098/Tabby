@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tabby
+GenericName=Tablature Editor
+Comment=Edit, play and practise guitar tablature (Guitar Pro, MusicXML); import MIDI files and chiptunes as tab
+Exec=tabby %f
+Icon=tabby
+StartupWMClass=tabby
+Terminal=false
+Categories=AudioVideo;Audio;Music;Education;
+Keywords=guitar;tab;tablature;guitar pro;gp5;musicxml;bass;midi;
+MimeType=application/x-guitar-pro;application/vnd.recordare.musicxml+xml;application/vnd.recordare.musicxml;audio/midi;audio/x-midi;

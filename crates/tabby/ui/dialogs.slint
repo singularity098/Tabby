@@ -1,0 +1,110 @@
+import { ScrollView } from "std-widgets.slint";
+// Dialogs over the window: the tune to import from a file holding
+// several, and the song's details.
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, BigButton, TextField, MenuItem } from "widgets.slint";
+import { Files } from "state.slint";
+
+component Modal inherits Rectangle {
+    in property <string> heading;
+    in property <length> card-width: 520px;
+    in property <length> card-height: 480px;
+    callback close;
+    background: Theme.scrim;
+    TouchArea { clicked => { root.close(); } }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.close(); return accept; }
+            reject
+        }
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: min(root.width - 32px, root.card-width);
+            height: min(root.height - 32px, root.card-height);
+            background: Theme.popup;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: #000000c0;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                HorizontalLayout {
+                    Text {
+                        text: root.heading;
+                        font-size: Theme.font-large;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    IconButton { icon: Icons.close; tip: "Close (Esc)"; clicked => { root.close(); } }
+                }
+                @children
+            }
+        }
+    }
+}
+
+export component TuneDialog inherits Modal {
+    heading: "Import which tune of " + Files.tunes-file + "?";
+    close => { Files.tunes-shown = false; }
+    Text {
+        text: "Its notes are worked out by playing it through: a long tune takes a moment.";
+        color: Theme.text-dim;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            for t[i] in Files.tunes: MenuItem {
+                text: t;
+                clicked => { Files.pick-tune(i); }
+            }
+        }
+    }
+}
+
+component InfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> field;
+    in property <string> value;
+    spacing: 10px;
+    Text {
+        text: root.label;
+        width: 110px;
+        color: Theme.text-dim;
+        font-size: Theme.font-small;
+        vertical-alignment: center;
+    }
+    t := TextField {
+        text: root.value;
+        clearable: false;
+        edited(v) => { Files.set-info(root.field, v); }
+    }
+}
+
+export component InfoDialog inherits Modal {
+    heading: "The song";
+    card-height: 520px;
+    close => { Files.info-shown = false; }
+    InfoRow { label: "Title"; field: "title"; value: Files.title; }
+    InfoRow { label: "Subtitle"; field: "subtitle"; value: Files.subtitle; }
+    InfoRow { label: "Artist"; field: "artist"; value: Files.artist; }
+    InfoRow { label: "Album"; field: "album"; value: Files.album; }
+    InfoRow { label: "Music by"; field: "music"; value: Files.music; }
+    InfoRow { label: "Words by"; field: "words"; value: Files.words; }
+    InfoRow { label: "Tab by"; field: "tab-by"; value: Files.tab-by; }
+    InfoRow { label: "Copyright"; field: "copyright"; value: Files.copyright; }
+    Text {
+        text: Files.format == "" ? "" : "Read from: " + Files.format;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+    }
+    Rectangle {}
+}

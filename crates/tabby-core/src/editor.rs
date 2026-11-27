@@ -380,6 +380,13 @@ impl Editor {
 
     fn put(&mut self, fret: u8) {
         let s = self.cursor.string;
+        let d = self.duration;
+        // A note typed on a rest takes the chosen note value (an empty bar
+        // becomes a quarter and rests, not a whole note).
+        if self.beat().is_some_and(|b| b.is_rest() && b.dur != d) {
+            self.beat_mut().dur = d;
+            self.fit();
+        }
         let b = self.beat_mut();
         match b.note_on_mut(s) {
             Some(n) => {
@@ -1385,6 +1392,15 @@ mod tests {
         e.redo();
         assert_eq!(e.note().unwrap().fret, 5);
         assert!(e.dirty);
+    }
+
+    #[test]
+    fn notes_on_rests_take_the_chosen_value() {
+        let mut e = Editor::default();
+        e.digit(3);
+        assert_eq!(e.beat().unwrap().dur, Duration::new(4));
+        // The rest of the bar: a dotted half rest.
+        assert_eq!(e.voice().len(), 2);
     }
 
     #[test]

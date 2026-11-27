@@ -1,0 +1,89 @@
+// Data handed to the UI from Rust.
+
+// A track in the track bar along the top.
+export struct TrackItem {
+    name: string,
+    // "Distortion Guitar · E A D G B E · capo 2".
+    detail: string,
+    drums: bool,
+    bass: bool,
+    muted: bool,
+    soloed: bool,
+    // Heard (not muted, and soloed if any are).
+    audible: bool,
+    current: bool,
+}
+
+// A bar in a row of tab.
+export struct BarItem {
+    x: length,
+    w: length,
+    number: string,
+    // "3/4" where the time signature changes.
+    sig: string,
+    repeat-open: bool,
+    // "x3" where a repeat closes.
+    repeat-close: string,
+    ending: string,
+    marker: string,
+    tempo: string,
+    overfull: bool,
+    selected: bool,
+}
+
+// A fret number on a string.
+export struct NoteItem {
+    x: length,
+    y: length,
+    text: string,
+    dim: bool,
+    // The second voice.
+    second: bool,
+}
+
+// A mark above the staff (P.M., let ring, bend amounts, text...).
+export struct MarkItem {
+    x: length,
+    y: length,
+    text: string,
+    // Stretches to here (a dashed line after the text), else 0.
+    until: length,
+}
+
+// A beat's rest below the staff.
+export struct RestItem {
+    x: length,
+    base: int,
+}
+
+// One row of tab: its bars, notes and marks, and three paths drawn over
+// the whole row (in its own pixels): the staff (strings and bar lines),
+// the slurs, slides and bend arrows, and the rhythm (stems and beams).
+export struct RowItem {
+    y: length,
+    height: length,
+    bars: [BarItem],
+    notes: [NoteItem],
+    marks: [MarkItem],
+    rests: [RestItem],
+    tuplets: [MarkItem],
+    staff: string,
+    curves: string,
+    rhythm: string,
+    // Bold lines: repeat bars and double bars.
+    heavy: string,
+    dots: string,
+}
+
+// An effect's toggle in the edit panel.
+export struct EffectItem {
+    id: string,
+    // A short label for the button, and the long name for its tip.
+    label: string,
+    name: string,
+    on: bool,
+}
+
+export struct EffectRow {
+    items: [EffectItem],
+}

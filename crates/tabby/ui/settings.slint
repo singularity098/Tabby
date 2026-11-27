@@ -1,0 +1,122 @@
+import { ScrollView } from "std-widgets.slint";
+// The settings panel, sliding in from the right as Chippy's does.
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, Toggle, Chip, SectionTitle, SettingRow, Stepper, BigButton, Dropdown } from "widgets.slint";
+import { Prefs } from "state.slint";
+
+component Card inherits Rectangle {
+    background: Theme.surface-2;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: Theme.pad;
+        spacing: 6px;
+        @children
+    }
+}
+
+export component SettingsPanel inherits Rectangle {
+    callback close;
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #000000c0;
+    TouchArea {}
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 10px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                line: Icons.gear-line;
+                weight: 1.6;
+                tint: Theme.paint;
+            }
+            Text {
+                text: "Settings";
+                font-size: Theme.font-title;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton { icon: Icons.close; tip: "Close (Esc)"; clicked => { root.close(); } }
+        }
+        ScrollView {
+            VerticalLayout {
+                spacing: 14px;
+                padding-right: 8px;
+                alignment: start;
+                SectionTitle { text: "SOUND"; }
+                Card {
+                    SettingRow {
+                        label: "SoundFont folder";
+                        detail: Prefs.soundfont-dir == "" ? "None chosen: SoundFonts are looked for where Linux keeps them" : Prefs.soundfont-dir;
+                        BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; clicked => { Prefs.choose-soundfont-dir(); } }
+                    }
+                    SettingRow {
+                        label: "SoundFont";
+                        detail: Prefs.soundfonts.length == 0 ? "No SF2 files found: choose a folder holding some, or a file" : "What the tab is played with";
+                        Dropdown {
+                            y: (parent.height - self.height) / 2;
+                            width: 200px;
+                            items: Prefs.soundfonts;
+                            current: Prefs.soundfont;
+                            placeholder: "None";
+                            picked(i) => { Prefs.pick-soundfont(i); }
+                        }
+                    }
+                    SettingRow {
+                        label: "A SoundFont file";
+                        detail: "One file anywhere (SF2)";
+                        BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; clicked => { Prefs.choose-soundfont-file(); } }
+                    }
+                    SettingRow {
+                        label: "Hear notes as they are typed";
+                        Toggle { y: (parent.height - self.height) / 2; checked: Prefs.audition; toggled => { Prefs.toggle-audition(); } }
+                    }
+                }
+                SectionTitle { text: "LOOK"; }
+                Card {
+                    Text { text: "Theme"; color: Theme.text; }
+                    for row in [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10]]: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for i in row: Chip {
+                            text: i < Prefs.themes.length ? Prefs.themes[i] : "";
+                            selected: i == Prefs.theme;
+                            clicked => { Prefs.set-theme(i); }
+                        }
+                    }
+                    SettingRow {
+                        label: "Tab size";
+                        detail: "How far apart the strings and beats are";
+                        Stepper { text: Prefs.tab-size; step(d) => { Prefs.tab-size-step(d); } }
+                    }
+                    if !Theme.mobile: SettingRow {
+                        label: "Zoom";
+                        detail: "Everything bigger or smaller (Ctrl+plus, Ctrl+minus)";
+                        Stepper { text: Prefs.zoom; step(d) => { Prefs.zoom-step(d); } }
+                    }
+                    if !Theme.mobile: SettingRow {
+                        label: "Native Wayland";
+                        detail: "Rather than XWayland (from the next start)";
+                        Toggle { y: (parent.height - self.height) / 2; checked: Prefs.native-wayland; toggled => { Prefs.toggle-native-wayland(); } }
+                    }
+                }
+                SectionTitle { text: "KEYS"; }
+                Card {
+                    Text {
+                        wrap: word-wrap;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-small;
+                        text: "0–9 a fret on the cursor's string (two quickly: 10–24) · arrows move · Backspace takes the note off, Delete the beat · Insert adds a rest · R rest · 1–7 or Ctrl+1–7 note values (whole … 64th) · . dotted · T triplet · + and − on the number pad: longer, shorter · H hammer/pull · S slide · B bend · V vibrato · P palm mute · I let ring · X dead · G ghost · A accent · N harmonic · L tie · Space play/pause · Ctrl+Z/Y undo/redo · Shift+click or Shift+arrows select bars · Ctrl+C/X/V copy, cut, paste bars · Page Up/Down bars · Ctrl+Enter add a bar · Ctrl+S save · Ctrl+O open · Ctrl+I import · M metronome · Ctrl+L loop · [ ] SoundFonts · , and . on the number pad: speed";
+                    }
+                }
+            }
+        }
+    }
+}

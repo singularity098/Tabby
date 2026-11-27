@@ -1,0 +1,357 @@
+import { ScrollView } from "std-widgets.slint";
+// The edit panel down the left: the cursor's note value, note, effects,
+// beat, bar and track, each in a card.
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, Toggle, Chip, SectionTitle, Stepper, TextField, Scrubber, Dropdown, ToolButton, Tip } from "widgets.slint";
+import { Edit, Tracks, Files } from "state.slint";
+import { EffectRow } from "types.slint";
+
+component Card inherits Rectangle {
+    in property <string> title;
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 10px;
+        spacing: 8px;
+        SectionTitle { text: root.title; }
+        @children
+    }
+}
+
+component Label inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.font-small;
+    vertical-alignment: center;
+}
+
+component Effects inherits VerticalLayout {
+    in property <[EffectRow]> rows;
+    spacing: 6px;
+    for row in root.rows: HorizontalLayout {
+        spacing: 6px;
+        for fx in row.items: ToolButton {
+            horizontal-stretch: 1;
+            text: fx.label;
+            active: fx.on;
+            tip: fx.name;
+            enabled: Edit.has-note || fx.id == "stroke-down" || fx.id == "stroke-up" || fx.id == "pick-down" || fx.id == "pick-up" || fx.id == "tap" || fx.id == "slap" || fx.id == "pop" || fx.id == "fade-in" || fx.id == "dip";
+            clicked => { Edit.effect(fx.id); }
+        }
+    }
+}
+
+// A text box that hands its text over on Enter or when it loses focus.
+component Field inherits TextField {
+    in property <string> value;
+    callback commit(string);
+    clearable: false;
+    height: 34px;
+    text: root.value;
+    changed value => { self.text = root.value; }
+    accepted(t) => { root.commit(t); }
+    changed has-focus => {
+        if !self.has-focus && self.text != root.value { root.commit(self.text); }
+    }
+}
+
+export component EditPanel inherits Rectangle {
+    callback done();
+    ScrollView {
+        VerticalLayout {
+            padding-right: 6px;
+            spacing: 10px;
+            alignment: start;
+
+            Card {
+                title: "NOTE VALUE";
+                HorizontalLayout {
+                    spacing: 4px;
+                    for b[i] in [1, 2, 4, 8, 16, 32, 64]: ToolButton {
+                        horizontal-stretch: 1;
+                        min-width: 26px;
+                        text: b == 1 ? "1" : "1/" + b;
+                        font-size: 12px;
+                        active: Edit.base == b;
+                        tip: ["Whole note (1)", "Half note (2)", "Quarter note (3)", "Eighth note (4)", "Sixteenth note (5)", "Thirty-second note (6)", "Sixty-fourth note (7)"][i];
+                        clicked => { Edit.set-base(b); root.done(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Dotted"; active: Edit.dots == 1; tip: "Dotted: half as long again (.)"; clicked => { Edit.toggle-dot(1); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Double"; active: Edit.dots == 2; tip: "Double-dotted"; clicked => { Edit.toggle-dot(2); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Rest"; active: Edit.rest; tip: "Make the beat a rest (R)"; clicked => { Edit.make-rest(); root.done(); } }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Label { text: "Tuplet"; width: 52px; }
+                    for n in [1, 3, 5, 6, 7, 9]: ToolButton {
+                        horizontal-stretch: 1;
+                        min-width: 26px;
+                        text: n == 1 ? "–" : n;
+                        active: Edit.tuplet == n;
+                        tip: n == 1 ? "No tuplet" : n == 3 ? "Triplet: three in the time of two (T)" : n + " in the time of " + (n < 8 ? 4 : 8);
+                        clicked => { Edit.set-tuplet(n); root.done(); }
+                    }
+                }
+            }
+
+            Card {
+                title: "NOTE";
+                Text {
+                    text: Edit.where;
+                    color: Theme.text;
+                    font-size: Theme.font-small + 1px;
+                    font-weight: Theme.regular;
+                    wrap: word-wrap;
+                }
+                if Edit.note-info != "": Text {
+                    text: Edit.note-info;
+                    color: Theme.accent;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for d[i] in ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"]: ToolButton {
+                        horizontal-stretch: 1;
+                        min-width: 24px;
+                        text: d;
+                        font-size: 11px;
+                        active: Edit.dynamic == i;
+                        enabled: Edit.has-note;
+                        tip: "How loud the beat's notes are played";
+                        clicked => { Edit.set-dynamic(i); root.done(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Fret −"; enabled: Edit.has-note || Edit.has-selection; tip: "A half step down (the selected bars, or the note) (Alt+Down)"; clicked => { Edit.transpose(-1); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Fret +"; enabled: Edit.has-note || Edit.has-selection; tip: "A half step up (Alt+Up)"; clicked => { Edit.transpose(1); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "String ↑"; enabled: Edit.has-note; tip: "Play the note on the string above, at the same pitch (Ctrl+Up)"; clicked => { Edit.move-string(true); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "String ↓"; enabled: Edit.has-note; tip: "Play the note on the string below, at the same pitch (Ctrl+Down)"; clicked => { Edit.move-string(false); root.done(); } }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Label { text: "Voice"; width: 52px; }
+                    ToolButton { horizontal-stretch: 1; text: "1"; active: Edit.voice == 0; tip: "Edit the first voice"; clicked => { Edit.set-voice(0); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "2"; active: Edit.voice == 1; tip: "Edit the second voice (notes held over others, a bass line under a melody)"; clicked => { Edit.set-voice(1); root.done(); } }
+                }
+            }
+
+            Card {
+                title: "EFFECTS";
+                Effects { rows: Edit.note-effects; }
+            }
+
+            Card {
+                title: "BEAT";
+                Effects { rows: Edit.beat-effects; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Text"; width: 52px; }
+                    Field {
+                        value: Edit.beat-text;
+                        placeholder: "Above the beat";
+                        commit(t) => { Edit.set-text(t); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Insert"; tip: "A rest before the beat (Insert)"; clicked => { Edit.insert-beat(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Delete"; tip: "Take the beat out (Delete; Backspace takes the note)"; clicked => { Edit.delete-beat(); root.done(); } }
+                }
+            }
+
+            Card {
+                title: "BAR";
+                Text {
+                    text: Edit.bar-info;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    font-weight: Theme.regular;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Time"; width: 52px; }
+                    Dropdown {
+                        items: Edit.signatures;
+                        current: Edit.signature;
+                        list-width: 120px;
+                        tip: "The time signature, from this bar to the next change (or the selected bars)";
+                        picked(i) => { Edit.set-signature(i); root.done(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Tempo"; width: 52px; }
+                    Field {
+                        value: Edit.tempo;
+                        placeholder: "As before";
+                        commit(t) => { Edit.set-tempo(t); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Key"; width: 52px; }
+                    Dropdown {
+                        items: Edit.keys;
+                        current: Edit.key;
+                        list-width: 160px;
+                        tip: "The key signature from this bar on";
+                        picked(i) => { Edit.set-key(i); root.done(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "|: Repeat"; active: Edit.repeat-open; tip: "A repeat starts here"; clicked => { Edit.toggle-repeat-open(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Swing"; active: Edit.swing; tip: "Eighths swung (played as triplets)"; clicked => { Edit.toggle-swing(); root.done(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Repeat :|"; width: 70px; }
+                    Stepper {
+                        text: Edit.repeat-times <= 1 ? "none" : "x" + Edit.repeat-times;
+                        tip: "How many times the repeat ending here is played";
+                        step(d) => { Edit.set-repeat-times(max(1, Edit.repeat-times + d)); root.done(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Ending"; width: 52px; }
+                    Field {
+                        value: Edit.endings;
+                        placeholder: "e.g. 1 or 1, 2";
+                        commit(t) => { Edit.set-endings(t); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Marker"; width: 52px; }
+                    Field {
+                        value: Edit.marker;
+                        placeholder: "Verse, Chorus…";
+                        commit(t) => { Edit.set-marker(t); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Insert"; tip: "A bar before this one (Ctrl+Insert)"; clicked => { Edit.insert-bar(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Add"; tip: "A bar after this one (Ctrl+Enter)"; clicked => { Edit.append-bar(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Clear"; tip: "Empty the bar (or the selected bars) in this track"; clicked => { Edit.clear-bars(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Delete"; tip: "Take the bar (or the selected bars) out of the song (Ctrl+Delete)"; clicked => { Edit.delete-bars(); root.done(); } }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Copy"; tip: "Copy the bar or the selected bars (Ctrl+C); Shift+click bars to select"; clicked => { Edit.copy(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Cut"; tip: "Ctrl+X"; clicked => { Edit.cut(); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "Paste"; enabled: Edit.has-clip; tip: "Paste over the bars from here (Ctrl+V)"; clicked => { Edit.paste(); root.done(); } }
+                }
+            }
+
+            Card {
+                title: "TRACK";
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Name"; width: 52px; }
+                    Field {
+                        value: Tracks.name;
+                        commit(t) => { Tracks.rename(t); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Sound"; width: 52px; }
+                    Dropdown {
+                        items: Tracks.programs;
+                        current: Tracks.drums ? -1 : Tracks.program;
+                        placeholder: "Drum kit";
+                        enabled: !Tracks.drums;
+                        tip: "The General MIDI instrument it is played with";
+                        picked(i) => { Tracks.set-program(i); root.done(); }
+                    }
+                }
+                if !Tracks.drums: HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Tuning"; width: 52px; }
+                    Dropdown {
+                        items: Tracks.tunings;
+                        current: Tracks.tuning;
+                        placeholder: Tracks.tuning-text;
+                        tip: "Retune: the notes move to keep their pitch where they can";
+                        picked(i) => { Tracks.set-tuning(i, true); root.done(); }
+                    }
+                }
+                if !Tracks.drums: Text {
+                    text: Tracks.tuning-text + "  ·  " + Tracks.strings + " strings";
+                    color: Theme.text-dim;
+                    font-size: Theme.font-small;
+                }
+                if !Tracks.drums: HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Tune cursor's string −"; tip: "The cursor's string a half step down (its notes keep their frets)"; clicked => { Tracks.string-step(Edit.cursor-string, -1); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "+"; tip: "The cursor's string a half step up"; clicked => { Tracks.string-step(Edit.cursor-string, 1); root.done(); } }
+                }
+                if !Tracks.drums: HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "+ low string"; tip: "Add a string below the lowest"; clicked => { Tracks.add-string(false); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "+ high"; tip: "Add a string above the highest"; clicked => { Tracks.add-string(true); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "− low"; enabled: Tracks.strings > 1; tip: "Take off the lowest string"; clicked => { Tracks.remove-string(false); root.done(); } }
+                    ToolButton { horizontal-stretch: 1; text: "− high"; enabled: Tracks.strings > 1; tip: "Take off the highest string"; clicked => { Tracks.remove-string(true); root.done(); } }
+                }
+                if !Tracks.drums: HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Capo"; width: 52px; }
+                    Stepper {
+                        text: Tracks.capo == 0 ? "none" : "fret " + Tracks.capo;
+                        tip: "Where the capo is";
+                        step(d) => { Tracks.capo-step(d); root.done(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "Volume"; width: 52px; }
+                    Scrubber {
+                        value: Tracks.volume;
+                        tip: "The track's volume";
+                        released(v) => { Tracks.set-volume(v); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "Pan"; width: 52px; }
+                    Scrubber {
+                        value: Tracks.pan;
+                        tip: "Left or right";
+                        released(v) => { Tracks.set-pan(v); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ToolButton { horizontal-stretch: 1; text: "Move left"; tip: "Move the track earlier in the list"; clicked => { Tracks.move(Tracks.current, true); } }
+                    ToolButton { horizontal-stretch: 1; text: "Move right"; clicked => { Tracks.move(Tracks.current, false); } }
+                    ToolButton { horizontal-stretch: 1; text: "Delete"; enabled: Tracks.items.length > 1; tip: "Take the track out of the song"; clicked => { Tracks.remove(Tracks.current); } }
+                }
+            }
+
+            Card {
+                title: "SONG";
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Title"; width: 52px; }
+                    Field { value: Files.title; commit(t) => { Files.set-info("title", t); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Artist"; width: 52px; }
+                    Field { value: Files.artist; commit(t) => { Files.set-info("artist", t); } }
+                }
+                ToolButton { text: "More details…"; tip: "Album, words, music, copyright, who wrote the tab"; clicked => { Files.info-shown = true; } }
+            }
+        }
+    }
+}
