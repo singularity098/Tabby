@@ -1,0 +1,14 @@
+[package]
+name = "tablature"
+description = "Guitar tablature: an editable document of bars, beats, notes and effects; Guitar Pro (3-8) and MusicXML read and written; fingering, notation and playback as MIDI events; no audio, no interface"
+# Kept free of workspace inheritance: Chippy depends on this crate straight
+# from Tabby's repository.
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/singularity098/Tabby"
+rust-version = "1.88"
+
+[dependencies]
+roxmltree = "0.20"
+zip = { version = "2", default-features = false, features = ["deflate", "deflate64"] }
