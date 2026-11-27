@@ -4,6 +4,8 @@ members = [
     "crates/tablature",
     "crates/tabby-core",
     "crates/tabby",
+    "crates/tabby-android",
+    "crates/uniffi-bindgen",
 ]
 default-members = ["crates/tabby"]
 

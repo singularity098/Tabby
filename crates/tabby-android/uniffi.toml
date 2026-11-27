@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "io.github.singularity098.tabby.core"
+cdylib_name = "tabby_android"

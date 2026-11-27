@@ -947,8 +947,8 @@ impl Editor {
     pub fn with_measures(&mut self, f: impl Fn(&mut MeasureHead)) {
         let (a, b) = self.selected();
         self.edit(|e| {
-            for m in a..=b {
-                f(&mut e.doc.measures[m]);
+            for m in &mut e.doc.measures[a..=b] {
+                f(m);
             }
             e.doc.normalize();
         });
@@ -967,8 +967,8 @@ impl Editor {
                     .find(|&m| e.doc.measures[m].sig != old)
                     .unwrap_or(e.doc.measures.len())
             };
-            for m in a..end {
-                e.doc.measures[m].sig = sig;
+            for m in &mut e.doc.measures[a..end] {
+                m.sig = sig;
             }
             // Bars too long now lose trailing rests; the rest is shown as
             // overfull.

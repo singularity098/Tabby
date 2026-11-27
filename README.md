@@ -1,0 +1,139 @@
+# Tabby
+
+A guitar tablature editor, in Rust, with a [Slint](https://slint.dev)
+interface on the desktop (Linux and Windows) and a native
+[Jetpack Compose](https://developer.android.com/compose) one on Android, in
+the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
+
+![Tabby editing a song](docs/screenshot.png)
+
+* **Opens and saves tab files**: Guitar Pro 3, 4 and 5 (GP3, GP4, GP5),
+  Guitar Pro 6 (GPX), Guitar Pro 7 and 8 (GP), and MusicXML (MUSICXML, XML,
+  MXL). Saves as Guitar Pro 5 and MusicXML (plain or compressed), and exports
+  MIDI files and plain-text tab. Guitar Pro 3, 4, 6, 7 and 8 files can't be
+  written back in their own format: they are saved as Guitar Pro 5, which
+  every Guitar Pro since opens.
+* **Imports MIDI files and chiptunes as tab**: every format Chippy can find
+  the notes of (NSF, SPC, VGM, GBS, HES, KSS, AY, SAP, SGC, WSR, SID, the
+  PlayStation, Nintendo DS and Game Boy Advance formats, tracker modules...)
+  becomes a new song, each channel a track fingered on a guitar or bass, in
+  bars worked out from the music. They are *imported*, never opened: there
+  is no writing changes back into a game's music, so the result is saved as
+  tab. Files holding several tunes (an NSF) ask which one.
+* **Full editing**: notes on any string and fret, chords, rests, note values
+  from whole notes to sixty-fourths, dots and double dots, tuplets, two
+  voices, ties, dynamics; hammer-ons and pull-offs, legato and shift slides,
+  slides in and out, bends (full, half, bend and release, pre-bend),
+  vibrato, palm muting, let ring, dead and ghost notes, accents, staccato,
+  natural, artificial, pinch and tapped harmonics, tremolo picking, trills,
+  grace notes, strums, pick strokes, tapping, slapping and popping, fade-in
+  and whammy-bar dips; bars with time signatures, tempo changes, repeats,
+  alternate endings, markers, keys and swing; tracks with their instrument,
+  tuning (any number of strings, retuned with the notes kept at their
+  pitch), capo, volume and pan; copy, cut and paste of bars; undo and redo.
+* **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
+  effect heard as well as MIDI allows (bends, slides and vibrato as pitch
+  bends, hammer-ons softer, palm mutes and staccato shorter...).
+* **Practice**: play slower (down to a quarter of the speed, to learn a
+  passage) or faster (to practise it at speed), at the music's own pitch;
+  loop the selected bars; a metronome and a count-in; mute and solo tracks;
+  the cursor follows the playing.
+
+## Using it
+
+The window is laid out as Chippy's: **tracks** along the top (click one to
+edit it; **M** mutes, **S** solos, **+** adds a guitar, bass, drum or
+7-string track), the **edit panel** down the left (the note value, the note
+and its effects, the beat, the bar, the track and the song), the **tab**
+filling the rest, and the **transport** along the bottom (stop, previous
+bar, play, next bar, where the song is, the practice speed, loop,
+metronome, count-in, follow, the SoundFont and the volume). The settings
+(the SoundFont folder, the theme, the tab's size, the zoom) slide in from
+the gear in the title bar.
+
+Click a beat and string to put the cursor there (Shift-click selects bars;
+double-click plays from there). Typing works as in Guitar Pro:
+
+| Keys | |
+| --- | --- |
+| `0`–`9` | a fret on the cursor's string (two digits typed quickly: 10–24) |
+| arrows | move (Shift+Left/Right selects bars) |
+| Ctrl+Up/Down, Alt+Up/Down | the note to the string above or below at the same pitch; a half step up or down |
+| Backspace, Delete, Insert, R | take the note off; take the beat out; add a rest; make the beat a rest |
+| Ctrl+1–7, `+`, `-`, `.`, T | whole note … 64th; longer; shorter; dotted; triplet |
+| H S B V P I X G A N L | hammer-on/pull-off, slide, bend, vibrato, palm mute, let ring, dead, ghost, accent, harmonic, tie |
+| Space, `<`, `>`, M, Ctrl+L | play/pause; slower; faster; metronome; loop |
+| `[`, `]` | the previous or next SoundFont |
+| Page Up/Down, Ctrl+Insert, Ctrl+Enter, Ctrl+Delete | previous/next bar; insert, add, delete bars |
+| Ctrl+Z/Y, Ctrl+C/X/V, Ctrl+A | undo/redo; copy, cut, paste bars; select all |
+| Ctrl+N/O/I/S, Ctrl+Shift+S | new, open, import, save; save as |
+| F11, Ctrl+plus/minus/0 | fullscreen; zoom |
+
+On Android the panel has a fret keypad and arrows, sits beside the tab on a
+tablet (or in landscape on a large phone) and slides over it from the ☰
+button on a phone. Tap the tab to move the cursor, long-press to select
+bars, double-tap to play from there.
+
+**SoundFonts**: Tabby plays with the SF2 files in the folder chosen in
+Settings (on Linux it also looks where distributions install them, such as
+`/usr/share/sounds/sf2`). On Android, *Add a SoundFont* copies one into the
+app. Click the SoundFont's name in the transport to go to the next.
+
+Settings are kept in `~/.config/tabby/settings.json` (on Windows
+`%APPDATA%\tabby\config\settings.json`, or the `tabby-settings` folder
+beside `tabby.exe` in the portable zip; `TABBY_HOME` overrides both).
+
+The command line opens or imports a file: `tabby song.gp5`,
+`tabby --fullscreen`, `tabby --help`.
+
+## Downloads
+
+Every push builds, on the repository's Actions tab:
+
+* `Tabby-<version>-linux-x86_64.tar.gz`: the `tabby` binary, its icon and
+  desktop entry (needs glibc 2.35 or newer, ALSA and fontconfig);
+* `Tabby-<version>-windows-x86_64.zip`: a portable `tabby.exe`;
+* `Tabby-<version>.apk`: Android 8 or newer, arm64.
+
+A `v*` tag attaches them to a GitHub release.
+
+## Building
+
+```bash
+sudo apt install cmake clang pkg-config libasound2-dev libxkbcommon-dev libfontconfig-dev zlib1g-dev
+cargo run --release -- song.gp5
+```
+
+Chippy's crates (for importing) are fetched by Cargo from its repository,
+its emulators' C and C++ built with them. The Android APK:
+`android/build-apk.sh release`, with the Android SDK and NDK, cargo-ndk and
+Gradle (see `.github/workflows/android.yml`). `cargo run -p tabby-core
+--example demo -- demo.gp5` writes a demo song.
+
+## Layout
+
+```
+crates/
+  tablature/      no audio, no UI: the tab as an editable document (bars,
+                  beats, notes, effects), Guitar Pro and MusicXML read and
+                  written, MIDI and text written, played as MIDI events;
+                  notes in milliseconds, bars, fingering, notation (Chippy
+                  uses it from here)
+  tabby-core/     the editor, the tab's layout and painting, SoundFont
+                  playback with practice speed, files, settings, and the
+                  session both apps drive
+  tabby/          the desktop app: Slint UI (ui/) and what drives it
+  tabby-android/  the Android app's engine, exposed to Kotlin through UniFFI
+  uniffi-bindgen/ generates tabby-android's Kotlin bindings
+android/          the Android app: the Compose UI in Kotlin, and build-apk.sh
+packaging/        the Linux desktop entry, the Windows icon and manifest
+```
+
+Importing MIDI files and chiptunes lives in Chippy, in its `chippy-tab`
+crate (Chippy's engine finds the notes; this repository's `tablature`
+fingers them and writes them into bars).
+
+## Licence
+
+GPL-3.0-or-later, as Chippy. The Jost font is under the SIL Open Font
+Licence (`assets/fonts/OFL.txt`).

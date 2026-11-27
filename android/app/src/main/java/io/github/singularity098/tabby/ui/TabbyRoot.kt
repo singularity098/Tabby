@@ -1,0 +1,382 @@
+package io.github.singularity098.tabby.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+/** What only the activity can do: pick and write documents. */
+interface Host {
+    fun openFile()
+    fun importFile()
+    fun save()
+    fun saveAs(ext: String)
+    fun chooseSoundfont()
+}
+
+/**
+ * Tabby's screen, in Chippy's style: the title bar with the file buttons,
+ * the tracks along the top, the edit panel down the left (beside the tab
+ * on a tablet, sliding over it on a phone), the tab, and the transport
+ * along the bottom.
+ */
+@Composable
+fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> Unit) {
+    val look = LocalLook.current
+    var settings by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    var saveAs by remember { mutableStateOf(false) }
+    var panelOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameNanos { }
+            model.onFrame()
+            delay(30)
+        }
+    }
+    LaunchedEffect(model.toast) {
+        if (model.toast != null) {
+            delay(3000)
+            model.toast = null
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(TabbyBackground).safeDrawingPadding()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 840.dp
+            Column(Modifier.fillMaxSize()) {
+                TopBar(model, host, onSettings = { settings = true }, onSaveAs = { saveAs = true }, onPanel = { panelOpen = !panelOpen }, showPanelButton = !wide)
+                TrackBar(model)
+                Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
+                    if (wide) {
+                        EditPanel(model, onSongDetails = { details = true }, modifier = Modifier.width(330.dp).fillMaxHeight())
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Surface)
+                            .border(1.dp, Border, RoundedCornerShape(12.dp)),
+                    ) {
+                        TabCanvas(model, Modifier.fillMaxSize())
+                    }
+                }
+                Transport(model)
+            }
+            if (!wide) {
+                AnimatedVisibility(
+                    visible = panelOpen,
+                    enter = slideInHorizontally { -it },
+                    exit = slideOutHorizontally { -it },
+                    modifier = Modifier.padding(top = 112.dp, bottom = 92.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .width(minOf(maxWidth * 0.92f, 360.dp))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                            .background(Popup)
+                            .padding(10.dp),
+                    ) {
+                        EditPanel(model, onSongDetails = { details = true }, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+
+        model.toast?.let {
+            Box(Modifier.fillMaxSize().padding(bottom = 110.dp), contentAlignment = Alignment.BottomCenter) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Popup)
+                        .border(1.dp, BorderStrong, RoundedCornerShape(22.dp))
+                        .clickable { model.toast = null }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) { Text(it, color = look.text, fontSize = 15.sp) }
+            }
+        }
+        if (model.busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter), color = look.paintB)
+        }
+    }
+
+    if (settings) SettingsDialog(model, host) { settings = false }
+    if (details) DetailsDialog(model) { details = false }
+    if (saveAs) {
+        AlertDialog(
+            onDismissRequest = { saveAs = false },
+            containerColor = Popup,
+            title = { Text("Save as", color = look.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, ext) in listOf("Guitar Pro 5" to "gp5", "MusicXML" to "musicxml", "Compressed MusicXML" to "mxl", "MIDI file" to "mid", "Text tab" to "txt")) {
+                        ToolButton(label, modifier = Modifier.fillMaxWidth()) {
+                            saveAs = false
+                            host.saveAs(ext)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { saveAs = false }) { Text("Cancel", color = look.textDim) } },
+        )
+    }
+    if (tunes != null) {
+        AlertDialog(
+            onDismissRequest = { onTune(null) },
+            containerColor = Popup,
+            title = { Text("Import which tune?", color = look.text) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tunes.forEachIndexed { i, t -> ToolButton(t, modifier = Modifier.fillMaxWidth()) { onTune(i) } }
+                }
+            },
+            confirmButton = { TextButton(onClick = { onTune(null) }) { Text("Cancel", color = look.textDim) } },
+        )
+    }
+}
+
+@Composable
+private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: () -> Unit, onPanel: () -> Unit, showPanelButton: Boolean) {
+    val look = LocalLook.current
+    val p = model.panel
+    Row(
+        Modifier.fillMaxWidth().height(50.dp).background(Color(0x66000000)).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (showPanelButton) RoundButton("☰", size = 40.dp) { onPanel() }
+        Text("Tabby", color = look.text, fontSize = 17.sp, fontWeight = FontWeight.Normal, modifier = Modifier.padding(horizontal = 6.dp))
+        Text(p.title, color = TextFaint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            TopButton("New") { model.act("new") }
+            TopButton("Open") { host.openFile() }
+            TopButton("Import") { host.importFile() }
+            TopButton("Save") { host.save() }
+            TopButton("Save as") { onSaveAs() }
+            TopButton("⚙") { onSettings() }
+        }
+    }
+}
+
+@Composable
+private fun TopButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = LocalLook.current.text, fontSize = 14.sp) }
+}
+
+@Composable
+private fun TrackBar(model: Model) {
+    val look = LocalLook.current
+    val p = model.panel
+    var adding by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(10.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        p.tracks.forEachIndexed { i, t ->
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .width(210.dp)
+                    .height(46.dp)
+                    .clip(shape)
+                    .then(if (t.current) Modifier.background(look.paintHorizontal) else Modifier.background(Surface2).border(1.dp, Border, shape))
+                    .alpha(if (t.audible) 1f else 0.55f)
+                    .clickable { model.act("track", i) }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(t.name, color = if (t.current) Color.Black else look.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.detail, color = if (t.current) Color(0xB3000000) else look.textDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                for ((label, on, action) in listOf(Triple("M", t.muted, "mute"), Triple("S", t.soloed, "solo"))) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (on) (if (t.current) Color.Black else look.paintB) else Color.Transparent)
+                            .border(1.dp, if (t.current) Color(0x66000000) else BorderStrong, RoundedCornerShape(6.dp))
+                            .clickable { model.act(action, i) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, fontSize = 12.sp, color = if (on) (if (t.current) look.paintA else Color.Black) else if (t.current) Color.Black else look.textDim)
+                    }
+                }
+            }
+        }
+        Box {
+            RoundButton("+", size = 44.dp) { adding = true }
+            androidx.compose.material3.DropdownMenu(expanded = adding, onDismissRequest = { adding = false }, modifier = Modifier.background(Popup)) {
+                listOf("Guitar", "Bass", "Drums", "7-string guitar").forEachIndexed { k, name ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(name, color = look.text) }, onClick = {
+                        adding = false
+                        model.act("add-track", k)
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Transport(model: Model) {
+    val look = LocalLook.current
+    val p = model.panel
+    val f = model.frame
+    Column(Modifier.fillMaxWidth().background(Color(0x66000000)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(f.position, color = look.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(f.time + if (p.speedText != "100%") " at ${p.speedText}" else "", color = look.textDim, fontSize = 13.sp)
+        }
+        LinearProgressIndicator(
+            progress = { f.progress },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+            color = look.paintB,
+            trackColor = Color(0x14FFFFFF),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            RoundButton("■") { model.act("stop") }
+            RoundButton("⏮") {
+                model.act("prev-bar")
+                model.act("seek-cursor")
+            }
+            RoundButton(if (f.state.toInt() != 0) "❚❚" else "▶", big = true, size = 52.dp) { model.act("play-pause") }
+            RoundButton("⏭") {
+                model.act("next-bar")
+                model.act("seek-cursor")
+            }
+            Spacer(Modifier.width(8.dp))
+            RoundButton("−", size = 34.dp) { model.act("speed-step", -1) }
+            Choice(model.speeds, p.speed, p.speedText, modifier = Modifier.width(88.dp)) { model.act("speed", it) }
+            RoundButton("+", size = 34.dp) { model.act("speed-step", 1) }
+            Spacer(Modifier.width(8.dp))
+            ToolButton("Loop", active = p.looping) { model.act("loop") }
+            ToolButton("Metronome", active = p.metronome) { model.act("metronome") }
+            ToolButton("Count in", active = p.countIn) { model.act("count-in") }
+            ToolButton("Follow", active = p.follow) { model.act("follow") }
+            Text(
+                p.soundfont,
+                color = if (p.hasSoundfont) look.textDim else Warn,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(180.dp).clickable { model.act("soundfont-step", 1) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsDialog(model: Model, host: Host, onClose: () -> Unit) {
+    val look = LocalLook.current
+    val p = model.panel
+    val fonts = remember(p.soundfont) { model.engine.soundfonts() }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Popup,
+        title = { Text("Settings", color = look.text) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("SOUNDFONT", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+                Text(p.soundfont, color = if (p.hasSoundfont) look.text else Warn, fontSize = 14.sp)
+                if (fonts.isNotEmpty()) {
+                    Choice(fonts, fonts.indexOf(p.soundfont), modifier = Modifier.fillMaxWidth()) { model.engine.pickSoundfont(it.toUInt()); model.refresh() }
+                }
+                ToolButton("Add a SoundFont (SF2)…", modifier = Modifier.fillMaxWidth()) { host.chooseSoundfont() }
+                ToolButton("Hear notes as they are typed", active = p.audition, modifier = Modifier.fillMaxWidth()) { model.act("audition") }
+                Text("THEME", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+                for (row in Looks.chunked(3)) {
+                    ButtonRow {
+                        for (l in row) ToolButton(l.name, active = l.name == p.theme, modifier = Modifier.weight(1f)) { model.act("theme", 0, l.name) }
+                    }
+                }
+                Text("TAB SIZE", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+                Stepper("${p.tabScale}%") { model.act("tab-scale", (p.tabScale + it * 10).coerceIn(60, 200)) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done", color = look.accent) } },
+    )
+}
+
+@Composable
+private fun DetailsDialog(model: Model, onClose: () -> Unit) {
+    val look = LocalLook.current
+    val p = model.panel
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Popup,
+        title = { Text("The song", color = look.text) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((label, field, value) in listOf(
+                    Triple("Title", "title", p.songTitle),
+                    Triple("Artist", "artist", p.artist),
+                    Triple("Album", "album", p.album),
+                    Triple("Music by", "music", p.music),
+                    Triple("Words by", "words", p.words),
+                    Triple("Tab by", "tab-by", p.tabBy),
+                    Triple("Copyright", "copyright", p.copyright),
+                )) {
+                    Label(label)
+                    Field(value, modifier = Modifier.fillMaxWidth()) { model.act("info", 0, "$field=$it") }
+                }
+                if (p.format.isNotEmpty()) Text("Read from: ${p.format}", color = TextFaint, fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done", color = look.accent) } },
+    )
+}

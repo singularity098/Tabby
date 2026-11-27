@@ -1,0 +1,36 @@
+[package]
+name = "tabby-android"
+description = "Tabby for Android: the session the Compose app drives, exposed to Kotlin through UniFFI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "tabby_android"
+# cdylib for the app; lib so the tests (and the bindings generator) can
+# use it on the desktop too.
+crate-type = ["cdylib", "lib"]
+path = "src/lib.rs"
+
+[features]
+default = ["import"]
+import = ["tabby-core/import"]
+
+[dependencies]
+tabby-core.workspace = true
+log.workspace = true
+uniffi = "0.29.5"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+# Hands the app's JavaVM and Context to cpal's Oboe backend.
+jni = "0.21"
+ndk-context = "0.1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+env_logger.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

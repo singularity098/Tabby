@@ -841,8 +841,8 @@ mod tests {
     #[test]
     fn lays_out_rows_and_hits() {
         let mut d = Document::new();
-        for m in 0..8 {
-            d.tracks[0].bars[m].voices[0] = (0..8)
+        for bar in d.tracks[0].bars.iter_mut().take(8) {
+            bar.voices[0] = (0..8)
                 .map(|i| Beat {
                     dur: Duration::new(8),
                     notes: vec![DNote::new((i % 6) as u8, i as u8)],

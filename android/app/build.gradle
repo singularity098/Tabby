@@ -1,0 +1,110 @@
+// Tabby's Android app: a Jetpack Compose UI (Kotlin) over the Rust engine
+// (crates/tabby-android), which cargo-ndk builds into src/main/jniLibs and
+// UniFFI gives Kotlin bindings for, in build/generated/uniffi (both by
+// build-apk.sh).
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+    id "org.jetbrains.kotlin.plugin.compose"
+}
+
+// The version: TABBY_VERSION_NAME when CI sets it (a v* tag's number),
+// otherwise the Cargo workspace's version and the commit built.
+def cargoVersion = (rootProject.file("../Cargo.toml").text =~ /(?m)^version\s*=\s*"([^"]+)"/)[0][1]
+def commit = ""
+try {
+    def git = ["git", "-C", rootDir.path, "rev-parse", "--short", "HEAD"].execute()
+    def out = git.text.trim()
+    if (git.waitFor() == 0) commit = out
+} catch (ignored) {
+    // No git: the version alone.
+}
+def appVersion = System.getenv("TABBY_VERSION_NAME") ?: [cargoVersion, commit].findAll().join("-")
+
+// The release key, from the environment (CI decodes it from the
+// repository's secrets); without it, release builds are signed with the
+// debug key so they still install.
+def keystore = System.getenv("TABBY_KEYSTORE")
+
+android {
+    namespace "io.github.singularity098.tabby"
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId "io.github.singularity098.tabby"
+        minSdk 26
+        targetSdk 35
+        versionCode Integer.parseInt(System.getenv("TABBY_VERSION_CODE") ?: "1")
+        versionName appVersion
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        if (keystore != null && file(keystore).exists()) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("TABBY_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("TABBY_KEY_ALIAS")
+                keyPassword System.getenv("TABBY_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystore != null && file(keystore).exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        compose true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    sourceSets {
+        main.java.srcDirs += "build/generated/uniffi"
+    }
+
+    // Tabby-<version>.apk (and Tabby-<version>-debug.apk).
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            def type = variant.buildType.name == "release" ? "" : "-${variant.buildType.name}"
+            outputFileName = "Tabby-${variant.versionName}${type}.apk"
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging false
+        }
+    }
+}
+
+dependencies {
+    def composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation composeBom
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.ui:ui-graphics"
+    implementation "androidx.compose.foundation:foundation"
+    implementation "androidx.compose.material3:material3"
+    implementation "androidx.compose.animation:animation"
+    implementation "androidx.activity:activity-compose:1.9.3"
+    implementation "androidx.core:core-ktx:1.15.0"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7"
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:2.8.7"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+    // UniFFI's Kotlin bindings call the Rust library through JNA.
+    implementation "net.java.dev.jna:jna:5.15.0@aar"
+}
