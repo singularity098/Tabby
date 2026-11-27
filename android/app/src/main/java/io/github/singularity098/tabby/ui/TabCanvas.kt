@@ -1,6 +1,7 @@
 package io.github.singularity098.tabby.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -36,6 +41,8 @@ private class Ink(
     val faint: Color,
     val staff: Color,
     val noteBg: Color,
+    /** The page (pages only). */
+    val paper: Color = Color.White,
 )
 
 /**
@@ -44,7 +51,8 @@ private class Ink(
  * same as the desktop's), with standard notation above the tab when it is
  * shown. The cursor sits on its beat and string, the playhead shows while
  * playing. A tap puts the cursor there; a long press selects bars up to
- * the one pressed.
+ * the one pressed. Picking notes, a tap picks a note out (or lets it go)
+ * and a drag draws a box round notes to pick them.
  */
 @Composable
 fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
@@ -67,21 +75,31 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
         val sp = tab?.sp ?: 8f
         val showTab = panel.notation != 2
         val fs = density.fontScale
-        val ink = if (paper) {
+        val ink = if (paper && panel.darkPages) {
+            // Dark pages (the default); printing is always on white.
+            val page = Color(0xFF212127)
+            Ink(Color(0xFFE4E4EA), Color(0xFFB4B4BC), Color(0xFF7C7C86), Color(0xFF5C5C66), page, page)
+        } else if (paper) {
             Ink(Color(0xFF1B1B1F), Color(0xFF4A4A52), Color(0xFF8A8A92), Color(0xFF9C9CA4), Color.White)
         } else {
             Ink(look.text, look.textDim, Color(0xFF5C5C64), Color(0x29FFFFFF), TabbyBackground)
         }
-        // Brings the cursor's row into view.
+        // A new row of the cursor that isn't wholly in view comes to the top
+        // (the first row: the top of the sheet, title and all).
         LaunchedEffect(model.reveal) {
             val t = model.tab ?: return@LaunchedEffect
-            val row = t.rows.getOrNull(panel.cursorRow) ?: return@LaunchedEffect
+            val ri = panel.cursorRow
+            val row = t.rows.getOrNull(ri) ?: return@LaunchedEffect
             val top = with(density) { row.y.dp.toPx() }.toInt()
             val bottom = with(density) { (row.y + row.height).dp.toPx() }.toInt()
             val view = with(density) { maxHeight.toPx() }.toInt()
-            if (top < scroll.value) scroll.animateScrollTo(top)
-            else if (bottom > scroll.value + view) scroll.animateScrollTo(bottom - view)
+            if (top < scroll.value || bottom > scroll.value + view) {
+                val to = if (ri == 0) 0 else top - with(density) { 6.dp.toPx() }.toInt()
+                scroll.animateScrollTo(to.coerceIn(0, scroll.maxValue))
+            }
         }
+        // The box being dragged round notes (dp, from the sheet's top-left).
+        var box by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
         val noteStyle = TextStyle(fontSize = (13f * k / fs).sp, fontWeight = FontWeight.Normal, color = ink.ink)
         val small = TextStyle(fontSize = (10f * k / fs).sp, fontWeight = FontWeight.Normal, color = ink.dim)
         Canvas(
@@ -99,13 +117,33 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
                             model.act("seek-cursor")
                         },
                     )
+                }
+                .pointerInput(model.picking, offsetDp) {
+                    if (!model.picking) return@pointerInput
+                    val d = density.density
+                    var start = Offset.Zero
+                    detectDragGestures(
+                        onDragStart = { o ->
+                            start = Offset(o.x / d - offsetDp, o.y / d)
+                            box = start to start
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            box = start to Offset(change.position.x / d - offsetDp, change.position.y / d)
+                        },
+                        onDragEnd = {
+                            box?.let { (a, b) -> model.dragSelect(a.x, a.y, b.x, b.y) }
+                            box = null
+                        },
+                        onDragCancel = { box = null },
+                    )
                 },
         ) {
             val d = density.density
             val ox = offsetDp * d
             // The pages, and their title block and numbers.
             tab?.pages?.forEach { p ->
-                drawRect(Color.White, Offset(ox, p.y * d), Size(p.w * d, p.h * d))
+                drawRect(ink.paper, Offset(ox, p.y * d), Size(p.w * d, p.h * d))
             }
             tab?.texts?.forEach { t ->
                 val style = TextStyle(
@@ -165,6 +203,21 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
                             }
                         }
                     }
+                }
+                // The notes picked out.
+                tab?.picks?.forEach { pk ->
+                    val row = tab.rows.getOrNull(pk.row) ?: return@forEach
+                    val c = Offset(pk.x * d, (row.y + pk.y) * d)
+                    val sz = Size(22 * d * k, 18 * d * k)
+                    val tl = Offset(c.x - sz.width / 2, c.y - sz.height / 2)
+                    drawRoundRect(look.paintA.copy(alpha = 0.35f), tl, sz, CornerRadius(4 * d))
+                    drawRoundRect(look.paintA, tl, sz, CornerRadius(4 * d), style = Stroke(1.2f * d))
+                }
+                box?.let { (a, b) ->
+                    val tl = Offset(minOf(a.x, b.x) * d, minOf(a.y, b.y) * d)
+                    val sz = Size(kotlin.math.abs(b.x - a.x) * d, kotlin.math.abs(b.y - a.y) * d)
+                    drawRect(look.paintA.copy(alpha = 0.15f), tl, sz)
+                    drawRect(look.paintA.copy(alpha = 0.7f), tl, sz, style = Stroke(d))
                 }
             }
         }
@@ -244,7 +297,7 @@ private fun DrawScope.drawRow(
         }
     }
     if (cursorHere && showTab) {
-        val cx = (panel.cursorX + panel.cursorW / 2) * d
+        val cx = panel.cursorMid * d
         val cy = oy + panel.cursorY * d
         drawRoundRect(
             look.paintA,

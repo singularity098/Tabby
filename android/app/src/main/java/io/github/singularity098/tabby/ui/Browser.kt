@@ -1,0 +1,257 @@
+package io.github.singularity098.tabby.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.singularity098.tabby.core.FileEntry
+import io.github.singularity098.tabby.core.FolderList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** The most search results listed. */
+private const val SEARCH_LIMIT = 2000u
+
+/** Whether `name` holds every word of `query` (case aside). */
+private fun matches(name: String, query: String): Boolean =
+    query.split(' ').filter { it.isNotBlank() }.all { name.contains(it, ignoreCase = true) }
+
+/**
+ * The file browser, as on the desktop and in Chippy: the folders set in
+ * Settings (one tap apart), the folder shown with its path, a filter, a
+ * search through every folder below it, and what's there that Tabby reads.
+ * A tab file opens; a MIDI file or chiptune is imported.
+ */
+@Composable
+fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val look = LocalLook.current
+    val engine = model.engine
+    if (!host.hasFileAccess()) {
+        Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Header(onClose = onClose, onUp = null, onRefresh = null, onHome = null)
+            Text(
+                "To browse your folders, Tabby needs “All files access” (as Chippy does). " +
+                    "Without it, Open and Import still pick files one at a time.",
+                color = look.textDim,
+                fontSize = 14.sp,
+            )
+            ToolButton("Allow all files access…", modifier = Modifier.fillMaxWidth()) { host.askFileAccess() }
+        }
+        return
+    }
+    var path by remember { mutableStateOf(engine.browserStart(host.storageRoot())) }
+    var folder by remember { mutableStateOf<FolderList?>(null) }
+    var serial by remember { mutableStateOf(0) }
+    var filter by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<FileEntry>?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+
+    LaunchedEffect(path, serial) {
+        folder = withContext(Dispatchers.IO) { engine.listFolder(path) }
+        search = ""
+        results = null
+        filter = ""
+        list.scrollToItem(0)
+    }
+    LaunchedEffect(search, path) {
+        engine.stopSearch()
+        val q = search.trim()
+        if (q.isEmpty()) {
+            results = null
+            searching = false
+            return@LaunchedEffect
+        }
+        delay(300)
+        searching = true
+        results = emptyList()
+        results = withContext(Dispatchers.IO) { engine.search(path, q, SEARCH_LIMIT) }
+        searching = false
+    }
+
+    val all = results ?: folder?.entries.orEmpty()
+    val shown = all.filter { filter.isBlank() || matches(it.name, filter) }
+    Column(modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Header(
+            onClose = onClose,
+            onUp = if (folder?.canUp == true) ({ folder?.crumbs?.dropLast(1)?.lastOrNull()?.let { path = it.path } }) else null,
+            onRefresh = { serial++ },
+            onHome = { path = engine.browserHome(host.storageRoot()) },
+        )
+        // The folders set in Settings.
+        if (model.library.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (d in model.library) {
+                    val here = path == d.path || path.startsWith(d.path + "/")
+                    val shape = RoundedCornerShape(15.dp)
+                    Box(
+                        Modifier
+                            .height(30.dp)
+                            .clip(shape)
+                            .then(if (here) Modifier.background(look.paintHorizontal) else Modifier.background(Surface2).border(1.dp, Border, shape))
+                            .clickable { path = d.path }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(d.label, color = if (here) Color.Black else look.text, fontSize = 13.sp) }
+                }
+            }
+        }
+        // The path, each level a tap away.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Surface2)
+                .border(1.dp, BorderStrong, RoundedCornerShape(8.dp))
+                .horizontalScroll(rememberScrollState(), reverseScrolling = true)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            folder?.crumbs?.forEachIndexed { i, c ->
+                if (i > 1) Text("/", color = TextFaint, fontSize = 13.sp)
+                val last = i == folder!!.crumbs.size - 1
+                Text(
+                    c.label,
+                    color = if (last) look.text else look.textDim,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { path = c.path }.padding(horizontal = 4.dp),
+                )
+            }
+        }
+        SearchBox(filter, "Filter", Icons.filterLine) { filter = it }
+        SearchBox(search, "Search below this folder", Icons.searchLine) { search = it }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+                items(shown, key = { it.path }) { e -> FileRow(e) { open(e, host) { path = it } } }
+            }
+            if (shown.isEmpty()) {
+                Text(
+                    when {
+                        results != null -> if (searching) "Searching…" else "Nothing found below this folder"
+                        filter.isNotBlank() -> "Nothing matches “$filter”"
+                        else -> "No tab files, MIDI files or chiptunes here"
+                    },
+                    color = TextFaint,
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                )
+            }
+        }
+        Text(
+            if (results != null) "${if (searching) "Searching… " else ""}${all.size} found for “${search.trim()}”" else folder?.status.orEmpty(),
+            color = TextFaint,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun open(e: FileEntry, host: Host, go: (String) -> Unit) {
+    if (e.kind.toInt() == 0) go(e.path) else host.openPath(e.path)
+}
+
+@Composable
+private fun Header(onClose: () -> Unit, onUp: (() -> Unit)?, onRefresh: (() -> Unit)?, onHome: (() -> Unit)?) {
+    val look = LocalLook.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        SvgIcon(Icons.folderLine, tint = look.paintB, size = 20.dp)
+        Text("Files", color = look.text, fontSize = 16.sp, modifier = Modifier.padding(start = 6.dp).weight(1f))
+        if (onUp != null) IconButton(Icons.upLine, size = 36.dp, iconSize = 18.dp) { onUp() }
+        if (onRefresh != null) IconButton(Icons.refreshLine, size = 36.dp, iconSize = 18.dp) { onRefresh() }
+        if (onHome != null) IconButton(Icons.homeLine, size = 36.dp, iconSize = 18.dp) { onHome() }
+        IconButton(Icons.chevronLeft, size = 36.dp, iconSize = 18.dp) { onClose() }
+    }
+}
+
+@Composable
+private fun SearchBox(value: String, placeholder: String, icon: String, onChange: (String) -> Unit) {
+    val look = LocalLook.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        leadingIcon = { SvgIcon(icon, tint = look.textDim, size = 18.dp) },
+        trailingIcon = if (value.isNotEmpty()) ({ IconButton(Icons.close, size = 32.dp, iconSize = 16.dp) { onChange("") } }) else null,
+        placeholder = { Text(placeholder, color = TextFaint, fontSize = 14.sp) },
+        textStyle = TextStyle(color = look.text, fontSize = 14.sp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = look.paintB,
+            unfocusedBorderColor = BorderStrong,
+            cursorColor = look.paintB,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun FileRow(e: FileEntry, onClick: () -> Unit) {
+    val look = LocalLook.current
+    val kind = e.kind.toInt()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SvgIcon(
+            line = when (kind) {
+                0 -> Icons.folderLine
+                1 -> Icons.guitarLine
+                else -> Icons.chipLine
+            },
+            solid = if (kind == 2) Icons.chipSolid else "",
+            tint = when (kind) {
+                0 -> look.paintA
+                1 -> look.paintB
+                else -> look.paintC
+            },
+            size = 20.dp,
+            weight = 1.6f,
+        )
+        Text(e.name, color = look.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (e.detail.isNotEmpty()) {
+            Text(e.detail, color = TextFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.6f, fill = false))
+        }
+    }
+}

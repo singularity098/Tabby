@@ -487,17 +487,8 @@ impl App {
         on!(app, p, on_seek, |a, f: f32| {
             a.s.refresh();
             let ms = f as f64 * a.s.perf.end_ms;
-            a.s.player.seek(ms);
             // The cursor goes there too.
-            let track = a.s.editor.cursor.track;
-            if let Some(b) = a.s.perf.beat_at(track, ms) {
-                let (m, k) = (b.measure, b.beat);
-                let c = &mut a.s.editor.cursor;
-                c.measure = m;
-                c.voice = 0;
-                c.beat = k;
-                a.s.editor.clamp();
-            }
+            a.s.seek_ms(ms);
         });
         on!(app, p, on_set_sound, |a, i: i32| {
             a.s.set_sound(i.clamp(0, 2) as u8);

@@ -11,11 +11,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use tabby_core::files::{self, Kind};
 use tabby_core::layout::{self, Layout, Style};
 use tabby_core::paint::{self, TextKind};
 use tabby_core::settings::Settings;
-use tabby_core::Session;
+use tabby_core::{NoteRef, Session};
 
 #[cfg(target_os = "android")]
 mod android_context;
@@ -152,6 +153,66 @@ pub struct Panel {
     pub cursor_y: f32,
     /// Bumped on every change to the song.
     pub generation: u64,
+    /// Where the cursor's notes are drawn across (its string's box), and
+    /// its row's top and height down the sheet (to scroll to it).
+    pub cursor_mid: f32,
+    pub cursor_row_y: f32,
+    pub cursor_row_h: f32,
+    /// Notes picked out (to delete, transpose or move together).
+    pub picked: i32,
+    /// The original game music: whether the song has it, its file, and
+    /// what plays (0 the SoundFont, 1 the original, 2 both).
+    pub has_original: bool,
+    pub original_name: String,
+    pub sound: i32,
+    /// Pages drawn dark (white when false; never when printed).
+    pub dark_pages: bool,
+}
+
+/// A note picked out, where it is drawn: its row, and its middle in the
+/// row (dp).
+#[derive(uniffi::Record)]
+pub struct PickDraw {
+    pub row: i32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// A file or folder in the file browser. `kind`: 0 folder, 1 tab file
+/// (opened), 2 MIDI file or chiptune (imported).
+#[derive(uniffi::Record)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: u8,
+    /// In search results: the folder it is in, below the one searched.
+    pub detail: String,
+}
+
+/// A folder of the file browser shown: its levels (label, path), what's
+/// in it, and a line about it (or why it can't be read).
+#[derive(uniffi::Record)]
+pub struct FolderList {
+    pub path: String,
+    pub crumbs: Vec<Crumb>,
+    pub entries: Vec<FileEntry>,
+    pub can_up: bool,
+    pub status: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct Crumb {
+    pub label: String,
+    pub path: String,
+}
+
+/// A folder the browser switches between (set in Settings).
+#[derive(uniffi::Record)]
+pub struct LibDirState {
+    pub label: String,
+    pub path: String,
+    /// Where the browser starts.
+    pub home: bool,
 }
 
 /// A line, a quadratic curve (through cx, cy) or, when `cubic`, a cubic
@@ -251,6 +312,8 @@ pub struct TabDraw {
     /// Between the staff's lines (for beams and staff numbers).
     pub sp: f32,
     pub scale: f32,
+    /// The notes picked out.
+    pub picks: Vec<PickDraw>,
 }
 
 /// What moves while playing.
@@ -271,10 +334,13 @@ struct Inner {
     s: Session,
     layout: Layout,
     width: f32,
-    laid: (u64, i32, usize, Option<(usize, usize)>, i32, u8),
+    laid: Laid,
     /// What the layout is drawn scaled by.
     scale: f32,
 }
+
+/// What a layout was made for.
+type Laid = (u64, i32, usize, Option<(usize, usize)>, i32, u8);
 
 impl Inner {
     fn relayout(&mut self) {
@@ -326,6 +392,38 @@ impl Inner {
 #[derive(uniffi::Object)]
 pub struct Engine {
     inner: Mutex<Inner>,
+    /// The browser's search running: a newer one stops it.
+    search_gen: AtomicU64,
+}
+
+fn entry(e: &files::Entry, root: Option<&Path>) -> FileEntry {
+    FileEntry {
+        name: e.name.clone(),
+        path: e.path.to_string_lossy().into_owned(),
+        kind: if e.dir {
+            0
+        } else if e.kind == Kind::Import {
+            2
+        } else {
+            1
+        },
+        detail: match root {
+            Some(r) => {
+                let parent = e.path.parent().unwrap_or(r);
+                parent
+                    .strip_prefix(r)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| parent.to_string_lossy().into_owned())
+            }
+            None => String::new(),
+        },
+    }
+}
+
+fn label_of(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.to_string_lossy().into_owned())
 }
 
 impl Engine {
@@ -343,6 +441,11 @@ impl Engine {
         init_logging();
         let data = PathBuf::from(&data_dir);
         std::env::set_var("TABBY_HOME", &data);
+        // The original game music is unpacked here for the emulators
+        // (Android's own temporary folder isn't the app's to write).
+        let tmp = data.join("tmp");
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("TMPDIR", &tmp);
         let _ = std::fs::create_dir_all(data.join("soundfonts"));
         let mut settings = Settings::load();
         if settings.soundfont_dir.is_none() {
@@ -357,6 +460,7 @@ impl Engine {
                 laid: (0, 0, 0, None, 0, 0),
                 scale: 1.0,
             }),
+            search_gen: AtomicU64::new(0),
         })
     }
 
@@ -380,6 +484,11 @@ impl Engine {
             layout::find_beat(&g.layout, c.measure, c.voice, c.beat).unwrap_or((0, 0.0, 20.0));
         let k = g.scale;
         let cy = paint::string_y(&g.layout, c.string as f32) * k;
+        let (row_y, row_h) = g
+            .layout
+            .rows
+            .get(row)
+            .map_or((0.0, 0.0), |r| (r.y * k, r.height * k));
         Panel {
             title: v.title,
             dirty: v.dirty,
@@ -484,6 +593,14 @@ impl Engine {
             cursor_w: w.max(18.0) * k,
             cursor_y: cy,
             generation: g.s.editor.generation,
+            cursor_mid: (x + 12.0_f32.min(w / 2.0)) * k,
+            cursor_row_y: row_y,
+            cursor_row_h: row_h,
+            picked: v.picked,
+            has_original: v.has_original,
+            original_name: v.original_name,
+            sound: v.sound,
+            dark_pages: v.dark_pages,
         }
     }
 
@@ -599,6 +716,241 @@ impl Engine {
                 .collect(),
             sp: g.layout.style.sp * k,
             scale: k,
+            picks: {
+                let picks = g.s.editor.picks();
+                let l = &g.layout;
+                let mut out = Vec::new();
+                for (ri, r) in l.rows.iter().enumerate() {
+                    for n in &r.notes {
+                        let here = NoteRef {
+                            measure: n.measure,
+                            voice: n.voice,
+                            beat: n.beat,
+                            string: n.string,
+                        };
+                        if picks.contains(&here) {
+                            out.push(PickDraw {
+                                row: ri as i32,
+                                x: n.x * k,
+                                y: paint::string_y(l, n.string as f32) * k,
+                            });
+                        }
+                    }
+                }
+                out
+            },
+        }
+    }
+
+    /// In picking mode, a tap on a note at (x, y): it joins the notes
+    /// picked out, or leaves them.
+    pub fn pick_note(&self, x: f32, y: f32) {
+        let mut g = self.lock();
+        let voice = g.s.editor.cursor.voice;
+        let k = g.scale;
+        if let Some((m, v, b, Some(s))) = layout::hit(&g.layout, x / k, y / k, voice) {
+            g.s.editor.selection = None;
+            g.s.editor.toggle_pick(NoteRef {
+                measure: m,
+                voice: v,
+                beat: b,
+                string: s,
+            });
+            g.s.editor.go(m, v, b, s);
+        }
+    }
+
+    /// A box dragged over the tab (dp, from its top): the notes in it
+    /// picked out (added to those picked, with `add`).
+    pub fn drag_select(&self, x0: f32, y0: f32, x1: f32, y1: f32, add: bool) {
+        let mut g = self.lock();
+        let k = g.scale;
+        let (xa, xb) = (x0.min(x1) / k, x0.max(x1) / k);
+        let (ya, yb) = (y0.min(y1) / k, y0.max(y1) / k);
+        let l = &g.layout;
+        let mut found = Vec::new();
+        for r in &l.rows {
+            for n in &r.notes {
+                let y = r.y + paint::string_y(l, n.string as f32);
+                if n.x >= xa - 4.0 && n.x <= xb + 4.0 && y >= ya - 6.0 && y <= yb + 6.0 {
+                    found.push(NoteRef {
+                        measure: n.measure,
+                        voice: n.voice,
+                        beat: n.beat,
+                        string: n.string,
+                    });
+                }
+            }
+        }
+        g.s.editor.selection = None;
+        g.s.editor.pick(found, add);
+        if let Some(f) = g.s.editor.picked.first().copied() {
+            g.s.editor.go(f.measure, f.voice, f.beat, f.string);
+        }
+    }
+
+    /// Goes to `fraction` of the way through the song (the seek bar): the
+    /// playhead and the cursor.
+    pub fn seek(&self, fraction: f32) {
+        let mut g = self.lock();
+        g.s.refresh();
+        let ms = fraction.clamp(0.0, 1.0) as f64 * g.s.perf.end_ms;
+        g.s.seek_ms(ms);
+    }
+
+    /// Why the original music can't be played, if it can't.
+    pub fn original_error(&self) -> Option<String> {
+        self.lock().s.player.original_error()
+    }
+
+    // ---------------------------------------------------- file browser
+
+    /// The folder the browser starts in: where it was, else its home
+    /// folder, else the first of its folders, else `fallback` (the
+    /// device's shared storage).
+    pub fn browser_start(&self, fallback: String) -> String {
+        let g = self.lock();
+        let st = &g.s.settings;
+        st.browser_dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .or_else(|| st.browser_home.clone().filter(|d| d.is_dir()))
+            .or_else(|| st.library.iter().find(|d| d.is_dir()).cloned())
+            .unwrap_or_else(|| PathBuf::from(fallback))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The browser's home folder (its house button), or `fallback`.
+    pub fn browser_home(&self, fallback: String) -> String {
+        let g = self.lock();
+        let st = &g.s.settings;
+        st.browser_home
+            .clone()
+            .filter(|d| d.is_dir())
+            .or_else(|| st.library.iter().find(|d| d.is_dir()).cloned())
+            .unwrap_or_else(|| PathBuf::from(fallback))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// What's in a folder that Tabby reads; it's where the browser is now.
+    pub fn list_folder(&self, path: String) -> FolderList {
+        let dir = PathBuf::from(&path);
+        let mut g = self.lock();
+        g.s.settings.browser_dir = Some(dir.clone());
+        let (entries, status) = match files::list_dir(&dir) {
+            Ok(v) => {
+                let dirs = v.iter().filter(|e| e.dir).count();
+                let n = v.len() - dirs;
+                let s = format!(
+                    "{dirs} folder{}, {n} file{}",
+                    if dirs == 1 { "" } else { "s" },
+                    if n == 1 { "" } else { "s" }
+                );
+                (v.iter().map(|e| entry(e, None)).collect(), s)
+            }
+            Err(e) => (Vec::new(), e.to_string()),
+        };
+        let mut crumbs = Vec::new();
+        let mut p = Some(dir.as_path());
+        while let Some(d) = p {
+            crumbs.push(Crumb {
+                label: label_of(d),
+                path: d.to_string_lossy().into_owned(),
+            });
+            p = d.parent();
+        }
+        crumbs.reverse();
+        FolderList {
+            path,
+            crumbs,
+            entries,
+            can_up: dir.parent().is_some(),
+            status,
+        }
+    }
+
+    /// Looks through every folder below `root` for names holding every
+    /// word of `query` (at most `limit`). Slow on a big folder: call it
+    /// off the main thread; a newer search (or [`Engine::stop_search`])
+    /// stops it, and it returns what it found until then.
+    pub fn search(&self, root: String, query: String, limit: u32) -> Vec<FileEntry> {
+        let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let root = PathBuf::from(root);
+        let mut out = Vec::new();
+        files::search(&root, &query, &mut |hits| {
+            if self.search_gen.load(Ordering::SeqCst) != gen {
+                return false;
+            }
+            out.extend(hits.iter().map(|e| entry(e, Some(&root))));
+            out.len() < limit as usize
+        });
+        out.truncate(limit as usize);
+        out
+    }
+
+    pub fn stop_search(&self) {
+        self.search_gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The browser's folders, in order.
+    pub fn library(&self) -> Vec<LibDirState> {
+        let g = self.lock();
+        let st = &g.s.settings;
+        st.library
+            .iter()
+            .map(|d| LibDirState {
+                label: label_of(d),
+                path: d.to_string_lossy().into_owned(),
+                home: st.browser_home.as_ref() == Some(d),
+            })
+            .collect()
+    }
+
+    /// Adds a folder to the browser's; false if it isn't one.
+    pub fn library_add(&self, path: String) -> bool {
+        let p = PathBuf::from(path.trim());
+        if !p.is_dir() {
+            return false;
+        }
+        let mut g = self.lock();
+        if !g.s.settings.library.contains(&p) {
+            g.s.settings.library.push(p);
+        }
+        g.s.settings.save();
+        true
+    }
+
+    pub fn library_remove(&self, index: u32) {
+        let mut g = self.lock();
+        let st = &mut g.s.settings;
+        if (index as usize) < st.library.len() {
+            let gone = st.library.remove(index as usize);
+            if st.browser_home.as_ref() == Some(&gone) {
+                st.browser_home = None;
+            }
+            st.save();
+        }
+    }
+
+    /// Moves folder `index` up (-1) or down (1) the list.
+    pub fn library_move(&self, index: u32, step: i32) {
+        let mut g = self.lock();
+        let lib = &mut g.s.settings.library;
+        let (i, j) = (index as i64, index as i64 + step as i64);
+        if j >= 0 && (i as usize) < lib.len() && (j as usize) < lib.len() {
+            lib.swap(i as usize, j as usize);
+            g.s.settings.save();
+        }
+    }
+
+    /// The browser starts in folder `index`.
+    pub fn library_set_home(&self, index: u32) {
+        let mut g = self.lock();
+        if let Some(d) = g.s.settings.library.get(index as usize).cloned() {
+            g.s.settings.browser_home = Some(d);
+            g.s.settings.save();
         }
     }
 
@@ -613,6 +965,7 @@ impl Engine {
                 g.s.editor.select_to(m);
             } else {
                 g.s.editor.selection = None;
+                g.s.editor.picked.clear();
                 let s = s.unwrap_or(g.s.editor.cursor.string);
                 g.s.editor.go(m, v, b, s);
             }
@@ -690,9 +1043,10 @@ impl Engine {
     /// Opens a tab file (a copy in the cache, named as the original).
     pub fn open_file(&self, path: String) -> Result<(), TabbyError> {
         let p = PathBuf::from(&path);
-        let doc = files::open(&p).map_err(fail)?;
+        let (doc, original) = files::open_with_original(&p).map_err(fail)?;
         let mut g = self.lock();
         g.s.editor.load(doc);
+        g.s.set_original(original);
         // Saving goes through the app (a document, not a path): keep only
         // the name, for the title.
         g.s.path = p.file_name().map(PathBuf::from);
@@ -730,9 +1084,10 @@ impl Engine {
         } else {
             None
         };
-        let doc = files::import(&p, sub).map_err(fail)?;
+        let (doc, original) = files::import_with_original(&p, sub).map_err(fail)?;
         let mut g = self.lock();
         g.s.editor.load(doc);
+        g.s.set_original(original);
         g.s.path = None;
         g.s.imported_from = Some(p);
         g.s.editor.dirty = true;
@@ -741,10 +1096,20 @@ impl Engine {
         Ok(())
     }
 
-    /// The song written in the format `name`'s extension says.
+    /// The song written in the format `name`'s extension says (with the
+    /// original game music in a GP5 or MXL).
     pub fn document_bytes(&self, name: String) -> Result<Vec<u8>, TabbyError> {
         let g = self.lock();
-        tabby_core::tablature::doc::write(&g.s.editor.doc, &name).map_err(fail)
+        files::to_bytes(&g.s.editor.doc, &name, g.s.original.as_ref()).map_err(fail)
+    }
+
+    /// Whether the song has original music that a file named `name`
+    /// keeps (true) or loses (false: not GP5 or MXL); None without any.
+    pub fn keeps_original(&self, name: String) -> Option<bool> {
+        let g = self.lock();
+        g.s.original
+            .as_ref()
+            .map(|_| files::keeps_original(Path::new(&name)))
     }
 
     /// The song was saved (by the app) as `name`.
@@ -871,5 +1236,41 @@ mod tests {
         assert_eq!(e.kind_of("a.mid".into()), 2);
         let f = e.frame();
         assert_eq!(f.state, 0);
+
+        // Notes picked out by a box round them, deleted together.
+        e.act("right".into(), 0, String::new());
+        e.act("digit".into(), 7, String::new());
+        let t = e.tab(800.0);
+        assert!(t.picks.is_empty());
+        e.drag_select(0.0, 0.0, 800.0, t.height, false);
+        assert_eq!(e.view().picked, 2);
+        assert_eq!(e.tab(800.0).picks.len(), 2);
+        e.act("delete-note".into(), 0, String::new());
+        assert_eq!(e.view().picked, 0);
+        assert!(!e.tab(800.0).rows[0].labels.iter().any(|l| l.kind == 0));
+        e.seek(0.0);
+        assert_eq!(e.view().cursor_row, 0);
+
+        // The browser: folders, listing, search.
+        let sub = dir.path().join("songs");
+        std::fs::create_dir_all(sub.join("deep")).unwrap();
+        std::fs::write(
+            sub.join("deep/Boss.gp5"),
+            e.document_bytes("x.gp5".into()).unwrap(),
+        )
+        .unwrap();
+        assert!(e.library_add(sub.to_string_lossy().into_owned()));
+        assert!(!e.library_add("/no/such/folder".into()));
+        e.library_set_home(0);
+        assert!(e.library()[0].home);
+        let l = e.list_folder(sub.to_string_lossy().into_owned());
+        assert_eq!(l.entries.len(), 1);
+        assert_eq!(l.entries[0].kind, 0);
+        let found = e.search(sub.to_string_lossy().into_owned(), "boss".into(), 100);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].detail, "deep");
+        assert_eq!(e.browser_home("/".into()), sub.to_string_lossy());
+        e.act("dark-pages".into(), 0, String::new());
+        assert!(!e.view().dark_pages);
     }
 }

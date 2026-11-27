@@ -2,7 +2,12 @@ package io.github.singularity098.tabby
 
 import android.content.Intent
 import android.net.Uri
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -51,6 +56,16 @@ class MainActivity : ComponentActivity(), Host {
     private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) writeTo(uri, nameOf(uri) ?: engine.suggestedName(saveExt))
     }
+    private val libraryTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val path = Folders.pathFor(uri)
+        if (path != null && engine.libraryAdd(path)) {
+            model.refreshLibrary()
+        } else {
+            model.toast = "That folder isn't on the device's storage: choose one there"
+        }
+    }
+    private val readPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { model.refresh() }
     private val soundfontDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         lifecycleScope.launch {
@@ -102,6 +117,68 @@ class MainActivity : ComponentActivity(), Host {
     override fun openFile() = openDoc.launch(arrayOf("*/*"))
     override fun importFile() = importDoc.launch(arrayOf("*/*"))
     override fun chooseSoundfont() = soundfontDoc.launch(arrayOf("*/*"))
+    override fun chooseLibraryFolder() = libraryTree.launch(Folders.documentUriFor(storageRoot()))
+    override fun storageRoot(): String = Environment.getExternalStorageDirectory().absolutePath
+
+    override fun hasFileAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+
+    override fun askFileAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
+            runCatching { startActivity(i) }.onFailure {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            readPermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    /** Back from the system's settings (all files access): the browser asks again. */
+    override fun onResume() {
+        super.onResume()
+        if (::model.isInitialized) model.refresh()
+    }
+
+    override fun openPath(path: String) {
+        val file = File(path)
+        val name = file.name
+        when (engine.kindOf(name).toInt()) {
+            2 -> lifecycleScope.launch {
+                model.busy = true
+                val list = withContext(Dispatchers.IO) { runCatching { engine.tunes(path) }.getOrDefault(emptyList()) }
+                model.busy = false
+                if (list.size > 1) {
+                    tunesFile = file
+                    tunes = list
+                } else {
+                    importTune(file, -1)
+                }
+            }
+            3 -> model.toast = "Tabby can't open $name"
+            else -> lifecycleScope.launch {
+                model.busy = true
+                val error = withContext(Dispatchers.IO) { runCatching { engine.openFile(path) }.exceptionOrNull() }
+                model.busy = false
+                if (error != null) {
+                    model.toast = why(error) ?: "Couldn't open $name"
+                } else if (engine.kindOf(name).toInt() == 0) {
+                    // Saved back to the file itself.
+                    document = Uri.fromFile(file)
+                    documentName = name
+                } else {
+                    document = null
+                    documentName = null
+                    model.toast = "Saved as Guitar Pro 5 (Tabby can't write this format back)"
+                }
+                model.refresh()
+            }
+        }
+    }
 
     override fun save() {
         val uri = document
@@ -219,7 +296,11 @@ class MainActivity : ComponentActivity(), Host {
                 if (engine.kindOf(name).toInt() == 0) {
                     document = uri
                     documentName = name
-                    model.toast = "Saved"
+                    model.toast = when (engine.keepsOriginal(name)) {
+                        true -> "Saved, with the original game music in it"
+                        false -> "Saved (the original game music is kept only in GP5 and compressed MusicXML)"
+                        null -> "Saved"
+                    }
                 } else {
                     model.toast = "Exported $name"
                 }

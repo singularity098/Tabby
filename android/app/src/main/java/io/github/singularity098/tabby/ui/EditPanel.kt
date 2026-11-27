@@ -47,6 +47,15 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
                 ToolButton("▼", modifier = Modifier.weight(1f), fontSize = 16) { model.act("down") }
                 ToolButton("▶", modifier = Modifier.weight(1f), fontSize = 16) { model.act("right") }
             }
+            // Picking notes: taps pick notes out, a drag draws a box round
+            // them; ⌫, Fret ±, String ↑↓ and the effects act on them all.
+            ButtonRow {
+                ToolButton(if (model.picking) "Picking notes" else "Pick notes", active = model.picking, modifier = Modifier.weight(2f)) {
+                    model.picking = !model.picking
+                }
+                ToolButton("Let go", enabled = p.picked > 0, modifier = Modifier.weight(1f)) { model.act("clear-picks") }
+            }
+            if (model.picking) Text("Tap notes to pick them out, or drag a box round them.", color = TextFaint, fontSize = 12.sp)
             ButtonRow {
                 ToolButton("Undo", enabled = p.canUndo, modifier = Modifier.weight(1f)) { model.act("undo") }
                 ToolButton("Redo", enabled = p.canRedo, modifier = Modifier.weight(1f)) { model.act("redo") }
@@ -54,9 +63,11 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
         }
 
         Card("VIEW") {
-            ButtonRow {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Choice(listOf("Page view", "Screen view"), p.viewMode, modifier = Modifier.weight(1f)) { model.act("view-mode", it) }
                 Choice(listOf("Staff and tab", "Tab only", "Staff only"), p.notation, modifier = Modifier.weight(1f)) { model.act("notation", it) }
+                // Dark pages (printing stays white).
+                IconButton(Icons.moonLine, active = p.darkPages, size = 38.dp, iconSize = 18.dp) { model.act("dark-pages", if (p.darkPages) 0 else 1) }
             }
         }
 

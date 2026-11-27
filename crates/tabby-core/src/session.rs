@@ -307,6 +307,22 @@ impl Session {
         }
     }
 
+    /// Moves the playhead to `ms`, and the cursor to the beat there (in
+    /// its track).
+    pub fn seek_ms(&mut self, ms: f64) {
+        self.refresh();
+        self.player.seek(ms);
+        let track = self.editor.cursor.track;
+        if let Some(b) = self.perf.beat_at(track, ms) {
+            let (m, k) = (b.measure, b.beat);
+            let c = &mut self.editor.cursor;
+            c.measure = m;
+            c.voice = 0;
+            c.beat = k;
+            self.editor.clamp();
+        }
+    }
+
     /// Moves the playhead to the cursor.
     pub fn seek_to_cursor(&mut self) {
         self.refresh();

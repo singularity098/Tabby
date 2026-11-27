@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.singularity098.tabby.core.Engine
 import io.github.singularity098.tabby.core.Frame
+import io.github.singularity098.tabby.core.LibDirState
 import io.github.singularity098.tabby.core.Panel
 import io.github.singularity098.tabby.core.TabDraw
 
@@ -22,8 +23,13 @@ class Model(val engine: Engine) {
         private set
     var toast: String? by mutableStateOf(null)
     var busy: Boolean by mutableStateOf(false)
-    /** Bumped when the cursor should be brought into view. */
+    /** Bumped when the cursor's row should be checked to be in view. */
     var reveal: Int by mutableStateOf(0)
+        private set
+    /** Taps pick notes out (and drags draw a box round them). */
+    var picking: Boolean by mutableStateOf(false)
+    /** The file browser's folders (set in Settings). */
+    var library: List<LibDirState> by mutableStateOf(engine.library())
         private set
 
     val programs: List<String> = engine.programs()
@@ -34,6 +40,7 @@ class Model(val engine: Engine) {
 
     private var width = 0f
     private var lastCursor = Triple(-1, -1f, -1f)
+    private var lastRow = -1
 
     fun setWidth(w: Float) {
         if (w > 0 && kotlin.math.abs(w - width) > 0.5f) {
@@ -48,24 +55,49 @@ class Model(val engine: Engine) {
     }
 
     fun tap(x: Float, y: Float, select: Boolean) {
-        engine.tap(x, y, select)
+        if (picking && !select) engine.pickNote(x, y) else engine.tap(x, y, select)
         refresh()
     }
 
-    fun refresh() {
+    fun dragSelect(x0: Float, y0: Float, x1: Float, y1: Float) {
+        engine.dragSelect(x0, y0, x1, y1, true)
+        refresh()
+    }
+
+    /** The seek bar let go at `fraction`: the playhead and the cursor go there. */
+    fun seek(fraction: Float) {
+        engine.seek(fraction)
+        refresh()
+    }
+
+    fun setSound(i: Int) {
+        act("sound", i)
+        if (i != 0) engine.originalError()?.let { toast = "The original music can't be played: $it" }
+    }
+
+    fun refreshLibrary() {
+        library = engine.library()
+    }
+
+    /**
+     * Asks for everything again. Moved by hand, the cursor's row is
+     * checked to be in view; moved by the playing (`following`), only when
+     * it goes on to another row, so scrolling away is left alone till then.
+     */
+    fun refresh(following: Boolean = false) {
         panel = engine.view()
         if (width > 0) tab = engine.tab(width)
         val c = Triple(panel.cursorRow, panel.cursorX, panel.cursorY)
-        if (c != lastCursor) {
-            lastCursor = c
-            reveal++
-        }
+        val row = panel.cursorRow
+        if ((c != lastCursor && !following) || row != lastRow) reveal++
+        lastCursor = c
+        lastRow = row
     }
 
     /** Called on every display frame. */
     fun onFrame() {
         val f = engine.frame()
         frame = f
-        if (f.moved) refresh()
+        if (f.moved) refresh(following = true)
     }
 }

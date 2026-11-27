@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,13 +48,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-/** What only the activity can do: pick and write documents. */
+/** What only the activity can do: pick and write documents, and files. */
 interface Host {
     fun openFile()
     fun importFile()
     fun save()
     fun saveAs(ext: String)
     fun chooseSoundfont()
+    /** Opens (a tab file) or imports (anything else) a file by its path. */
+    fun openPath(path: String)
+    /** Whether the file browser may read folders ("All files access"). */
+    fun hasFileAccess(): Boolean
+    fun askFileAccess()
+    /** The device's shared storage, where browsing starts. */
+    fun storageRoot(): String
+    /** Picks a folder to add to the browser's (in the system's picker). */
+    fun chooseLibraryFolder()
 }
 
 /**
@@ -68,6 +79,7 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
     var details by remember { mutableStateOf(false) }
     var saveAs by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
+    var browserOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -87,7 +99,7 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
             Column(Modifier.fillMaxSize()) {
-                TopBar(model, host, onSettings = { settings = true }, onSaveAs = { saveAs = true }, onPanel = { panelOpen = !panelOpen }, showPanelButton = !wide)
+                TopBar(model, host, onSettings = { settings = true }, onSaveAs = { saveAs = true }, onPanel = { panelOpen = !panelOpen }, showPanelButton = !wide, onFiles = { browserOpen = !browserOpen; if (browserOpen) panelOpen = false })
                 TrackBar(model)
                 Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
                     if (wide) {
@@ -124,6 +136,23 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                     ) {
                         EditPanel(model, onSongDetails = { details = true }, modifier = Modifier.fillMaxSize())
                     }
+                }
+            }
+            // The file browser, sliding in from the left over everything.
+            AnimatedVisibility(
+                visible = browserOpen,
+                enter = slideInHorizontally { -it },
+                exit = slideOutHorizontally { -it },
+                modifier = Modifier.padding(top = 50.dp, bottom = 92.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(minOf(maxWidth * 0.92f, 380.dp))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .background(Popup),
+                ) {
+                    BrowserPanel(model, host, onClose = { browserOpen = false }, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -181,7 +210,7 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
 }
 
 @Composable
-private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: () -> Unit, onPanel: () -> Unit, showPanelButton: Boolean) {
+private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: () -> Unit, onPanel: () -> Unit, showPanelButton: Boolean, onFiles: () -> Unit) {
     val look = LocalLook.current
     val p = model.panel
     Row(
@@ -193,6 +222,7 @@ private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: (
         Text("Tabby", color = look.text, fontSize = 17.sp, fontWeight = FontWeight.Normal, modifier = Modifier.padding(horizontal = 6.dp))
         Text(p.title, color = TextFaint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            TopButton("Files") { onFiles() }
             TopButton("New") { model.act("new") }
             TopButton("Open") { host.openFile() }
             TopButton("Import") { host.importFile() }
@@ -268,61 +298,94 @@ private fun TrackBar(model: Model) {
     }
 }
 
+/**
+ * Playing: a seek bar across the width (letting go moves the playhead and
+ * the cursor), the practice speed on the left (the speedometer back to
+ * 100%), the transport in the middle with the play button at the centre,
+ * and the sound on the right: the original game music or the SoundFont.
+ * On a narrow screen the transport has a row of its own above the rest.
+ */
 @Composable
 private fun Transport(model: Model) {
     val look = LocalLook.current
     val p = model.panel
     val f = model.frame
-    Column(Modifier.fillMaxWidth().background(Color(0x66000000)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    Column(Modifier.fillMaxWidth().background(Color(0x66000000)).padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(f.position, color = look.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
             Text(f.time + if (p.speedText != "100%") " at ${p.speedText}" else "", color = look.textDim, fontSize = 13.sp)
         }
-        LinearProgressIndicator(
-            progress = { f.progress },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
-            color = look.paintB,
-            trackColor = Color(0x14FFFFFF),
+        Slider(
+            value = dragging ?: f.progress,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { model.seek(it) }
+                dragging = null
+            },
+            colors = SliderDefaults.colors(thumbColor = look.paintB, activeTrackColor = look.paintB, inactiveTrackColor = Color(0x22FFFFFF)),
+            modifier = Modifier.fillMaxWidth().height(28.dp),
         )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            RoundButton("■") { model.act("stop") }
-            RoundButton("⏮") {
-                model.act("prev-bar")
-                model.act("seek-cursor")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val speed: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(Icons.speedLine, active = p.speedText != "100%", size = 38.dp, iconSize = 20.dp) { model.act("speed-reset") }
+                    IconButton(Icons.minus, size = 32.dp, iconSize = 14.dp) { model.act("speed-step", -1) }
+                    Choice(model.speeds, p.speed, p.speedText, modifier = Modifier.width(84.dp)) { model.act("speed", it) }
+                    IconButton(Icons.plus, size = 32.dp, iconSize = 14.dp) { model.act("speed-step", 1) }
+                }
             }
-            RoundButton(if (f.state.toInt() != 0) "❚❚" else "▶", big = true, size = 52.dp) { model.act("play-pause") }
-            RoundButton("⏭") {
-                model.act("next-bar")
-                model.act("seek-cursor")
+            val transport: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(Icons.metronomeLine, active = p.metronome, size = 40.dp) { model.act("metronome") }
+                    IconButton(Icons.countLine, active = p.countIn, size = 40.dp) { model.act("count-in") }
+                    IconButton(solid = Icons.stopSolid, size = 40.dp) { model.act("stop") }
+                    IconButton(solid = Icons.prevSolid, size = 40.dp) {
+                        model.act("prev-bar")
+                        model.act("seek-cursor")
+                    }
+                    IconButton(solid = if (f.state.toInt() != 0) Icons.pauseSolid else Icons.playSolid, big = true, size = 52.dp, iconSize = 26.dp) { model.act("play-pause") }
+                    IconButton(solid = Icons.nextSolid, size = 40.dp) {
+                        model.act("next-bar")
+                        model.act("seek-cursor")
+                    }
+                    IconButton(Icons.loopLine, active = p.looping, size = 40.dp) { model.act("loop") }
+                    IconButton(Icons.eyeLine, Icons.eyeSolid, active = p.follow, size = 40.dp) { model.act("follow") }
+                    // (One button more on its left than its right: this
+                    // keeps the play button at the centre.)
+                    Spacer(Modifier.width(42.dp))
+                }
             }
-            Spacer(Modifier.width(8.dp))
-            RoundButton("−", size = 34.dp) { model.act("speed-step", -1) }
-            Choice(model.speeds, p.speed, p.speedText, modifier = Modifier.width(88.dp)) { model.act("speed", it) }
-            RoundButton("+", size = 34.dp) { model.act("speed-step", 1) }
-            ToolButton("100%", enabled = p.speedText != "100%") { model.act("speed-reset") }
-            Spacer(Modifier.width(8.dp))
-            ToolButton("Loop", active = p.looping) { model.act("loop") }
-            ToolButton("Metronome", active = p.metronome) { model.act("metronome") }
-            ToolButton("Count in", active = p.countIn) { model.act("count-in") }
-            ToolButton("Follow", active = p.follow) { model.act("follow") }
-            val fonts = remember(p.soundfont) { model.engine.soundfonts() }
-            if (fonts.isEmpty()) {
-                Text(
-                    p.soundfont,
-                    color = Warn,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(180.dp),
-                )
+            val sound: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (p.hasOriginal) {
+                        Choice(listOf("SoundFont", "Original", "Both"), p.sound, modifier = Modifier.width(110.dp)) { model.setSound(it) }
+                    }
+                    val fonts = remember(p.soundfont) { model.engine.soundfonts() }
+                    if (fonts.isEmpty()) {
+                        Text(p.soundfont, color = Warn, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(150.dp))
+                    } else {
+                        Choice(fonts, fonts.indexOf(p.soundfont), p.soundfont, modifier = Modifier.width(170.dp)) {
+                            model.engine.pickSoundfont(it.toUInt())
+                            model.refresh()
+                        }
+                    }
+                }
+            }
+            if (maxWidth >= 900.dp) {
+                Box(Modifier.fillMaxWidth().height(56.dp)) {
+                    Box(Modifier.align(Alignment.CenterStart)) { speed() }
+                    Box(Modifier.align(Alignment.Center)) { transport() }
+                    Box(Modifier.align(Alignment.CenterEnd)) { sound() }
+                }
             } else {
-                Choice(fonts, fonts.indexOf(p.soundfont), p.soundfont, modifier = Modifier.width(200.dp)) {
-                    model.engine.pickSoundfont(it.toUInt())
-                    model.refresh()
+                Column {
+                    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { transport() }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        speed()
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.horizontalScroll(rememberScrollState())) { sound() }
+                    }
                 }
             }
         }
@@ -355,15 +418,64 @@ private fun SettingsDialog(model: Model, host: Host, onClose: () -> Unit) {
                 }
                 Text("TAB ZOOM", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
                 Stepper("${p.tabScale}%") { model.act("tab-scale", (p.tabScale + it * 10).coerceIn(50, 250)) }
+                ToolButton("Dark pages (printing stays white)", active = p.darkPages, modifier = Modifier.fillMaxWidth()) { model.act("dark-pages", if (p.darkPages) 0 else 1) }
                 Text("PAPER (PAGE VIEW)", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
                 ButtonRow {
                     ToolButton("A4", active = p.paper == 0, modifier = Modifier.weight(1f)) { model.act("paper", 0) }
                     ToolButton("Letter", active = p.paper == 1, modifier = Modifier.weight(1f)) { model.act("paper", 1) }
                 }
+                LibraryFolders(model, host)
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Done", color = look.accent) } },
     )
+}
+
+/**
+ * The folders the file browser switches between, in order (the arrows
+ * move them); the one with the house is where it starts.
+ */
+@Composable
+private fun LibraryFolders(model: Model, host: Host) {
+    val look = LocalLook.current
+    val engine = model.engine
+    Text("FILE BROWSER FOLDERS", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+    Text(
+        "Folders the file browser switches between, in this order (the arrows move them). The one with the house is where it starts.",
+        color = TextFaint,
+        fontSize = 12.sp,
+    )
+    model.library.forEachIndexed { i, d ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconButton(Icons.homeLine, active = d.home, size = 36.dp, iconSize = 18.dp) {
+                engine.librarySetHome(i.toUInt())
+                model.refreshLibrary()
+            }
+            Column(Modifier.weight(1f)) {
+                Text(d.label, color = look.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(d.path, color = TextFaint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(Icons.chevronUp, enabled = i > 0, size = 32.dp, iconSize = 16.dp) {
+                engine.libraryMove(i.toUInt(), -1)
+                model.refreshLibrary()
+            }
+            IconButton(Icons.chevronDown, enabled = i < model.library.size - 1, size = 32.dp, iconSize = 16.dp) {
+                engine.libraryMove(i.toUInt(), 1)
+                model.refreshLibrary()
+            }
+            IconButton(Icons.close, size = 32.dp, iconSize = 16.dp) {
+                engine.libraryRemove(i.toUInt())
+                model.refreshLibrary()
+            }
+        }
+    }
+    if (model.library.isEmpty()) Text("None yet: the browser starts in your shared storage.", color = TextFaint, fontSize = 12.sp)
+    Field("", "Add a folder: /storage/emulated/0/Tabs", Modifier.fillMaxWidth()) {
+        if (it.isNotBlank()) {
+            if (engine.libraryAdd(it.trim())) model.refreshLibrary() else model.toast = "${it.trim()} isn't a folder"
+        }
+    }
+    ToolButton("Add a folder…", modifier = Modifier.fillMaxWidth()) { host.chooseLibraryFolder() }
 }
 
 @Composable

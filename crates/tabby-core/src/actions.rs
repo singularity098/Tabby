@@ -84,8 +84,17 @@ impl Session {
                 e.set_fret(arg.clamp(0, 127) as u8);
                 audition = true;
             }
-            "delete-note" => e.delete_note(),
-            "delete-beat" => e.delete_beat(),
+            "delete-note" => {
+                if !e.delete_picked() {
+                    e.delete_note()
+                }
+            }
+            "delete-beat" => {
+                if !e.delete_picked() {
+                    e.delete_beat()
+                }
+            }
+            "clear-picks" => e.picked.clear(),
             "insert-beat" => e.insert_beat(),
             "rest" => e.make_rest(),
             "base" => e.set_duration(arg.clamp(1, 64) as u8),
@@ -225,9 +234,11 @@ impl Session {
             }
             "stop" => self.stop(),
             "seek-cursor" => self.seek_to_cursor(),
-            "seek" => {
-                self.refresh();
-                self.player.seek(arg.max(0) as f64);
+            "seek" => self.seek_ms(arg.max(0) as f64),
+            "sound" => self.set_sound(arg.clamp(0, 2) as u8),
+            "dark-pages" => {
+                self.settings.dark_pages = arg != 0;
+                self.settings.save();
             }
             "speed" => self.set_speed(SPEEDS[arg.clamp(0, SPEEDS.len() as i32 - 1) as usize]),
             "speed-step" => self.step_speed(arg > 0),

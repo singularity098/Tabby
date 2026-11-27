@@ -153,19 +153,26 @@ pub fn save_with_original(d: &Document, path: &Path, original: Option<&Original>
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut bytes = doc::write(d, &name).map_err(|e| anyhow!("{e}"))?;
-    if let Some(o) = original {
-        match doc::extension(&name).as_str() {
-            "gp5" => original::append_to_gp5(&mut bytes, o)?,
-            "mxl" => bytes = original::add_to_mxl(&bytes, o)?,
-            _ => {}
-        }
-    }
+    let bytes = to_bytes(d, &name, original)?;
     // Written beside it first, so a failure leaves the old file whole.
     let tmp = path.with_extension(format!("{}.part", doc::extension(&name)));
     std::fs::write(&tmp, &bytes).map_err(|e| anyhow!("can't write {}: {e}", path.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| anyhow!("can't write {}: {e}", path.display()))?;
     Ok(())
+}
+
+/// The document written in the format `name`'s extension says, with the
+/// original game music in it where the format has room.
+pub fn to_bytes(d: &Document, name: &str, original: Option<&Original>) -> Result<Vec<u8>> {
+    let mut bytes = doc::write(d, name).map_err(|e| anyhow!("{e}"))?;
+    if let Some(o) = original {
+        match doc::extension(name).as_str() {
+            "gp5" => original::append_to_gp5(&mut bytes, o)?,
+            "mxl" => bytes = original::add_to_mxl(&bytes, o)?,
+            _ => {}
+        }
+    }
+    Ok(bytes)
 }
 
 /// Where Save goes without asking: the file it came from, if Tabby can

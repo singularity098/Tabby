@@ -363,6 +363,15 @@ pub struct PanelView {
     /// Effects that exclude each other: (id, label, names (none first),
     /// which is on, of the beat).
     pub fx_groups: Vec<(String, String, Vec<String>, i32, bool)>,
+    /// Notes picked out (to delete, transpose or move together).
+    pub picked: i32,
+    /// The original game music: whether the song has it, its file, and
+    /// what plays (0 the SoundFont, 1 the original, 2 both).
+    pub has_original: bool,
+    pub original_name: String,
+    pub sound: i32,
+    /// Pages drawn dark (printing stays white).
+    pub dark_pages: bool,
 }
 
 impl Session {
@@ -405,6 +414,7 @@ impl Session {
         let head = &e.doc.measures[a];
         let any_solo = e.doc.tracks.iter().any(|t| t.solo);
         let i = &e.doc.info;
+        let picked = e.picks().len();
         PanelView {
             title: self.title(),
             dirty: e.dirty,
@@ -413,13 +423,17 @@ impl Session {
             tuplet: if d.is_tuplet() { d.tuplet.0 } else { 1 },
             rest: beat.is_none_or(|b| b.is_rest()),
             voice: c.voice as u8,
-            where_: format!(
-                "Bar {} · beat {} · {} · {}",
-                c.measure + 1,
-                c.beat + 1,
-                sname,
-                d.name()
-            ),
+            where_: if picked > 1 {
+                format!("{picked} notes selected")
+            } else {
+                format!(
+                    "Bar {} · beat {} · {} · {}",
+                    c.measure + 1,
+                    c.beat + 1,
+                    sname,
+                    d.name()
+                )
+            },
             note_info: match note {
                 Some(n) if t.drums => format!("Drum {} ({})", n.fret, drum_name(n.fret)),
                 Some(n) => format!(
@@ -430,7 +444,7 @@ impl Session {
                 ),
                 None => String::new(),
             },
-            has_note: note.is_some(),
+            has_note: note.is_some() || picked > 0,
             dynamic: match beat.and_then(|b| b.notes.first()) {
                 Some(n) => DYNAMICS
                     .iter()
@@ -542,6 +556,15 @@ impl Session {
                     )
                 })
                 .collect(),
+            picked: picked as i32,
+            has_original: self.original.is_some(),
+            original_name: self
+                .original
+                .as_ref()
+                .map(|o| o.name().to_string())
+                .unwrap_or_default(),
+            sound: self.settings.sound as i32,
+            dark_pages: self.settings.dark_pages,
         }
     }
 }

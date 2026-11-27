@@ -103,10 +103,15 @@ the top. Typing works as in Guitar Pro:
 | F11, Ctrl+plus/minus/0, Ctrl+wheel | fullscreen; zoom everything; zoom the tab |
 
 On Android the panel has a fret keypad and arrows and the view (pages or
-screen; staff and tab, or either alone), and sits beside the tab on a
-tablet (or in landscape on a large phone) and slides over it from the ☰
-button on a phone. Tap the tab to move the cursor, long-press to select
-bars, double-tap to play from there.
+screen; staff and tab, or either alone; dark or white pages), and sits
+beside the tab on a tablet (or in landscape on a large phone) and slides
+over it from the ☰ button on a phone. Tap the tab to move the cursor,
+long-press to select bars, double-tap to play from there; with **Pick
+notes** on, taps pick notes out and a drag draws a box round them. The
+**Files** button slides the file browser in (it asks for "All files
+access", as Chippy does; its folders are set in Settings), and the
+transport has the same seek bar, speed, centred play button, original
+music and follow as the desktop's.
 
 **SoundFonts**: Tabby plays with the SF2 files in the folder chosen in
 Settings (on Linux it also looks where distributions install them, such as
