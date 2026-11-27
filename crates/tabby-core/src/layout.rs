@@ -176,6 +176,8 @@ pub struct RhythmMark {
     pub beam: bool,
     /// Where the next beat is (for the beam).
     pub next_x: f32,
+    /// The beat before is beamed to this one (so it has no flag).
+    pub beamed_in: bool,
     /// "3" over a triplet's first beat.
     pub tuplet: String,
     pub rest: bool,
@@ -640,7 +642,13 @@ pub fn layout(
                                     && nb.dur.base >= 8
                                     && same_beat(tick, tick + b.dur.ticks())
                             });
+                        let beamed_in = k > 0
+                            && row
+                                .rhythm
+                                .last()
+                                .is_some_and(|r| r.beam && (r.next_x - mid).abs() < 0.5);
                         row.rhythm.push(RhythmMark {
+                            beamed_in,
                             x: mid,
                             flags,
                             stem: b.dur.base >= 2,
@@ -705,7 +713,14 @@ pub fn layout(
     let mut pages = Vec::new();
     let mut texts = Vec::new();
     let height = match style.page {
-        None => rows.len() as f32 * row_h,
+        None => {
+            // The title across the top, as on the first page.
+            let top = screen_title(doc, width, &mut texts);
+            for row in rows.iter_mut() {
+                row.y += top;
+            }
+            top + rows.len() as f32 * row_h
+        }
         Some(p) => {
             let page_top = |k: usize| k as f32 * (p.h + p.gap);
             let mut y = p.margin + title_block(doc, t, &p, &mut texts);
@@ -764,6 +779,44 @@ pub fn layout(
         pages,
         texts,
     }
+}
+
+/// The title and who it's by, centred over the screen view's rows.
+/// Returns their height.
+fn screen_title(doc: &Document, width: f32, texts: &mut Vec<PageText>) -> f32 {
+    let i = &doc.info;
+    let title = i.title.trim();
+    if title.is_empty() {
+        return 12.0;
+    }
+    let cx = width / 2.0;
+    let mut y = 18.0;
+    texts.push(PageText {
+        x: cx,
+        y,
+        text: title.to_string(),
+        size: 24.0,
+        align: 1,
+        bold: true,
+    });
+    y += 36.0;
+    let by: Vec<&str> = [&i.subtitle, &i.artist]
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !by.is_empty() {
+        texts.push(PageText {
+            x: cx,
+            y,
+            text: by.join(" · "),
+            size: 14.0,
+            align: 1,
+            bold: false,
+        });
+        y += 24.0;
+    }
+    y + 6.0
 }
 
 /// The first page's title block: the title, subtitle and artist across

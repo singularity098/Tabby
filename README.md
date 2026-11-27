@@ -20,6 +20,14 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   bars worked out from the music. They are *imported*, never opened: there
   is no writing changes back into a game's music, so the result is saved as
   tab. Files holding several tunes (an NSF) ask which one.
+* **Plays the original game music**: a song imported from a chiptune or
+  tracker module can be heard as the game plays it (through Chippy's
+  emulators), the tab through the SoundFont, or both together, with the
+  cursor following either, and at any practice speed (at its own pitch).
+  The original file is kept in the song when it is saved as Guitar Pro 5
+  (after the end of the file, where Guitar Pro doesn't look) or compressed
+  MusicXML (as extra entries in its zip), so it plays again when the file
+  is opened.
 * **Full editing**: notes on any string and fret, chords, rests, note values
   from whole notes to sixty-fourths, dots and double dots, tuplets, two
   voices, ties, dynamics; hammer-ons and pull-offs, legato and shift slides,
@@ -38,7 +46,9 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 * **Page view and printing**: the song on A4 or Letter pages with its title,
   artist, writers and tuning on the first page and page numbers, as it
   prints (Print opens the pages as a PDF; Save as can write the PDF), or a
-  screen view with rows as wide as the window.
+  screen view with rows as wide as the window (the title over it too).
+  The pages are drawn dark by default (the moon button, or Settings,
+  makes them white); they always print on white.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
   effect heard as well as MIDI allows (bends, slides and vibrato as pitch
   bends, hammer-ons softer, palm mutes and staccato shorter...).
@@ -56,24 +66,33 @@ dots, tuplet, voice, dynamics, the note's and the beat's effects, the bar's
 time signature, tempo, key, repeats, ending and marker: choices that exclude
 each other are lists, and the bar scrolls sideways with the wheel), the
 **file browser** down the left (add folders with **+**; double-click a tab
-file to open it, a MIDI file or chiptune to import it), the **track and
+file to open it, a MIDI file or chiptune to import it; the search looks
+through every folder below the one shown; the folders it switches
+between, their order and the one it starts in are set in Settings), the **track and
 song** down the right, the **tab** (or its pages) in between, and the
 **transport** along the bottom (where the song is across the whole width,
-then stop, previous bar, play, next bar, the practice speed and a button
-back to 100%, loop, metronome, count-in, follow, the SoundFont and the
-volume). The settings (the SoundFont folder, the theme, the paper, the tab's
-zoom, the window's zoom) slide in from the gear in the title bar. Ctrl+wheel
+clicking it moving the cursor there too; then the practice speed on the
+left, clicking the speedometer for 100% again; the metronome, count-in,
+stop, previous bar, play, next bar, loop and follow in the middle; and
+the original music or SoundFont and the volume on the right). The
+settings (the SoundFont folder, the file browser's folders, the theme,
+dark pages, the paper, the tab's zoom, the window's zoom) slide in from
+the gear in the title bar. Ctrl+wheel
 over the tab zooms it (its pages fit the width at 100%).
 
 Click a beat and string to put the cursor there (Shift-click selects bars;
-double-click plays from there). Typing works as in Guitar Pro:
+Ctrl-click picks out notes, as does dragging a box round them, for Delete,
+Alt+Up/Down, Ctrl+Up/Down, the Fret and String buttons and the effects to
+work on them all; double-click plays from there). While playing, the
+cursor follows the music, and a new row that isn't wholly in view comes to
+the top. Typing works as in Guitar Pro:
 
 | Keys | |
 | --- | --- |
 | `0`–`9` | a fret on the cursor's string (two digits typed quickly: 10–24) |
 | arrows | move (Shift+Left/Right selects bars) |
 | Ctrl+Up/Down, Alt+Up/Down | the note to the string above or below at the same pitch; a half step up or down |
-| Backspace, Delete, Insert, R | take the note off; take the beat out; add a rest; make the beat a rest |
+| Backspace, Delete, Insert, R | take the note (or the notes picked out) off; take the beat out (or the notes picked out); add a rest; make the beat a rest |
 | Ctrl+1–7, `+`, `-`, `.`, T | whole note … 64th; longer; shorter; dotted; triplet |
 | H S B V P I X G A N L | hammer-on/pull-off, slide, bend, vibrato, palm mute, let ring, dead, ghost, accent, harmonic, tie |
 | Space, `<`, `>`, M, Ctrl+L | play/pause; slower; faster; metronome; loop |

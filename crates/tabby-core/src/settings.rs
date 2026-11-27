@@ -45,6 +45,13 @@ pub struct Settings {
     pub browser_dir: Option<PathBuf>,
     /// The file browser shown (the desktop's left sidebar).
     pub browser_open: bool,
+    /// The folder the file browser starts in (one of `library`).
+    pub browser_home: Option<PathBuf>,
+    /// The page view drawn dark (pages printed stay white).
+    pub dark_pages: bool,
+    /// What plays a song imported from game music: 0 the SoundFont, 1 the
+    /// original music, 2 both.
+    pub sound: u8,
 }
 
 impl Settings {
@@ -81,6 +88,9 @@ impl Default for Settings {
             library: Vec::new(),
             browser_dir: None,
             browser_open: true,
+            browser_home: None,
+            dark_pages: true,
+            sound: 1,
         }
     }
 }

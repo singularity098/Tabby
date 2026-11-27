@@ -62,6 +62,19 @@ pub struct Editor {
     pub clip: Option<Clip>,
     /// Bumped on every change, so views know to lay out again.
     pub generation: u64,
+    /// Notes picked out (Ctrl+click, a box dragged round them), in the
+    /// cursor's track: deleting, transposing, moving to other strings and
+    /// effects act on all of them.
+    pub picked: Vec<NoteRef>,
+}
+
+/// A note of the cursor's track: its bar, voice, beat and string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NoteRef {
+    pub measure: usize,
+    pub voice: usize,
+    pub beat: usize,
+    pub string: u8,
 }
 
 impl Default for Editor {
@@ -84,6 +97,7 @@ impl Editor {
             last_digit: None,
             clip: None,
             generation: 1,
+            picked: Vec::new(),
         }
     }
 
@@ -315,6 +329,9 @@ impl Editor {
 
     pub fn set_track(&mut self, t: usize) {
         self.last_digit = None;
+        if t != self.cursor.track {
+            self.picked.clear();
+        }
         self.cursor.track = t;
         self.selection = None;
         self.clamp();
@@ -521,8 +538,21 @@ impl Editor {
 
     // -------------------------------------------------------- effects
 
-    /// Changes the note under the cursor (if there is one), with undo.
-    pub fn with_note(&mut self, f: impl FnOnce(&mut Note)) {
+    /// Changes the note under the cursor (if there is one), or every note
+    /// picked out, with undo.
+    pub fn with_note(&mut self, f: impl Fn(&mut Note)) {
+        let picks = self.picks();
+        if !picks.is_empty() {
+            let t = self.cursor.track;
+            self.edit(|e| {
+                for r in &picks {
+                    if let Some(n) = e.note_at_mut(t, r) {
+                        f(n);
+                    }
+                }
+            });
+            return;
+        }
         if self.note().is_none() {
             return;
         }
@@ -531,6 +561,105 @@ impl Editor {
                 f(n);
             }
         });
+    }
+
+    // ---------------------------------------------------- picked notes
+
+    fn note_at(&self, r: &NoteRef) -> Option<&Note> {
+        self.track()
+            .bars
+            .get(r.measure)?
+            .voices
+            .get(r.voice)?
+            .get(r.beat)?
+            .note_on(r.string)
+    }
+
+    fn note_at_mut(&mut self, track: usize, r: &NoteRef) -> Option<&mut Note> {
+        self.doc.tracks[track]
+            .bars
+            .get_mut(r.measure)?
+            .voices
+            .get_mut(r.voice)?
+            .get_mut(r.beat)?
+            .note_on_mut(r.string)
+    }
+
+    /// The notes picked out that are still there.
+    pub fn picks(&self) -> Vec<NoteRef> {
+        self.picked
+            .iter()
+            .copied()
+            .filter(|r| self.note_at(r).is_some())
+            .collect()
+    }
+
+    /// The note under the cursor, as a reference.
+    pub fn cursor_note(&self) -> Option<NoteRef> {
+        let c = self.cursor;
+        self.note().map(|_| NoteRef {
+            measure: c.measure,
+            voice: c.voice,
+            beat: c.beat,
+            string: c.string,
+        })
+    }
+
+    /// Adds a note to the notes picked out, or takes it out (the cursor's
+    /// note joins them when picking starts).
+    pub fn toggle_pick(&mut self, r: NoteRef) {
+        if self.note_at(&r).is_none() {
+            return;
+        }
+        self.picked = self.picks();
+        if self.picked.is_empty() {
+            if let Some(c) = self.cursor_note().filter(|c| *c != r) {
+                self.picked.push(c);
+            }
+        }
+        match self.picked.iter().position(|p| *p == r) {
+            Some(i) => {
+                self.picked.remove(i);
+            }
+            None => self.picked.push(r),
+        }
+        self.picked.sort();
+    }
+
+    /// Picks these notes out (added to those picked, or instead of them).
+    pub fn pick(&mut self, notes: Vec<NoteRef>, add: bool) {
+        if !add {
+            self.picked.clear();
+        }
+        for r in notes {
+            if self.note_at(&r).is_some() && !self.picked.contains(&r) {
+                self.picked.push(r);
+            }
+        }
+        self.picked.sort();
+    }
+
+    /// Takes the notes picked out off (their beats become rests when
+    /// they have no notes left); false when none are.
+    pub fn delete_picked(&mut self) -> bool {
+        let picks = self.picks();
+        if picks.is_empty() {
+            return false;
+        }
+        let t = self.cursor.track;
+        self.edit(|e| {
+            for r in &picks {
+                if let Some(b) = e.doc.tracks[t].bars[r.measure]
+                    .voices
+                    .get_mut(r.voice)
+                    .and_then(|v| v.get_mut(r.beat))
+                {
+                    b.notes.retain(|n| n.string != r.string);
+                }
+            }
+        });
+        self.picked.clear();
+        true
     }
 
     /// Changes every note of the cursor's beat.
@@ -789,6 +918,10 @@ impl Editor {
     /// Moves the note under the cursor a string up or down, keeping its
     /// pitch (if the other string reaches it).
     pub fn move_string(&mut self, up: bool) {
+        if !self.picks().is_empty() {
+            self.move_picked_strings(up);
+            return;
+        }
         let Some(n) = self.note().cloned() else {
             return;
         };
@@ -824,10 +957,80 @@ impl Editor {
         });
     }
 
-    /// Raises or lowers the selected bars (or the cursor's note) by
-    /// `semitones`, keeping each note on its string where it can.
+    /// Moves every note picked out a string up or down at its pitch,
+    /// those that can go (the string there is free and reaches it).
+    fn move_picked_strings(&mut self, up: bool) {
+        let t = self.track().clone();
+        if t.drums {
+            return;
+        }
+        let mut picks = self.picks();
+        // The ones furthest along first, so they make room for the rest.
+        picks.sort_by_key(|r| r.string);
+        if up {
+            picks.reverse();
+        }
+        let ti = self.cursor.track;
+        let mut moved = picks.clone();
+        self.edit(|e| {
+            for (k, r) in picks.iter().enumerate() {
+                let to = r.string as i32 + if up { 1 } else { -1 };
+                if to < 0 || to >= t.strings.len() as i32 {
+                    continue;
+                }
+                let Some(b) = e.doc.tracks[ti].bars[r.measure]
+                    .voices
+                    .get_mut(r.voice)
+                    .and_then(|v| v.get_mut(r.beat))
+                else {
+                    continue;
+                };
+                if b.note_on(to as u8).is_some() {
+                    continue;
+                }
+                let Some(n) = b.note_on_mut(r.string) else {
+                    continue;
+                };
+                let key = t.key_of(n) as i32;
+                let fret = key - t.strings[to as usize] as i32 - t.capo as i32;
+                if !(0..=t.frets as i32).contains(&fret) {
+                    continue;
+                }
+                n.string = to as u8;
+                n.fret = fret as u8;
+                b.notes.sort_by_key(|n| n.string);
+                moved[k].string = to as u8;
+                if e.cursor.measure == r.measure
+                    && e.cursor.voice == r.voice
+                    && e.cursor.beat == r.beat
+                    && e.cursor.string == r.string
+                {
+                    e.cursor.string = to as u8;
+                }
+            }
+        });
+        moved.sort();
+        self.picked = moved;
+    }
+
+    /// Raises or lowers the notes picked out, the selected bars, or the
+    /// cursor's note by `semitones`, keeping each note on its string
+    /// where it can.
     pub fn transpose(&mut self, semitones: i32) {
         if self.track().drums {
+            return;
+        }
+        let picks = self.picks();
+        if !picks.is_empty() {
+            let frets = self.track().frets as i32;
+            let t = self.cursor.track;
+            self.edit(|e| {
+                for r in &picks {
+                    if let Some(n) = e.note_at_mut(t, r) {
+                        n.fret = (n.fret as i32 + semitones).clamp(0, frets) as u8;
+                    }
+                }
+            });
             return;
         }
         let (a, b) = self.selected();

@@ -21,6 +21,8 @@ tablature = { path = "crates/tablature" }
 tabby-core = { path = "crates/tabby-core", default-features = false }
 # MIDI files and chiptunes imported as tab: that code lives in Chippy.
 chippy-tab = { git = "https://github.com/singularity098/Chippy", branch = "main", default-features = false }
+# Its emulators, to play a chiptune's original music beside its tab.
+chippy-core = { git = "https://github.com/singularity098/Chippy", branch = "main", default-features = false }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"

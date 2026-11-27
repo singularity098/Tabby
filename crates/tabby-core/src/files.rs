@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result};
 use tablature::doc::{self, Document};
 
+use crate::original::{self, Original};
+
 /// What kind of file a path is to Tabby.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -51,16 +53,34 @@ pub fn kind(path: &Path) -> Kind {
 
 /// Opens a tab file.
 pub fn open(path: &Path) -> Result<Document> {
+    open_with_original(path).map(|(d, _)| d)
+}
+
+/// Opens a tab file, with the original game music saved in it (in an
+/// MXL, or after the end of a GP5) if there is some.
+pub fn open_with_original(path: &Path) -> Result<(Document, Option<Original>)> {
     let data = std::fs::read(path).map_err(|e| anyhow!("can't read {}: {e}", path.display()))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut d = doc::read(&name, &data).map_err(|e| anyhow!("{name}: {e}"))?;
+    let (body, original) = match doc::extension(&name).as_str() {
+        "mxl" => (&data[..], Original::from_zip(&data)),
+        _ => original::split_gp5(&data),
+    };
+    let mut d = doc::read(&name, body).map_err(|e| anyhow!("{name}: {e}"))?;
     if d.info.title.trim().is_empty() {
         d.info.title = stem(path);
     }
-    Ok(d)
+    Ok((d, original))
+}
+
+/// Whether the original music can be kept in a file saved as `path`.
+pub fn keeps_original(path: &Path) -> bool {
+    matches!(
+        doc::extension(&path.to_string_lossy()).as_str(),
+        "gp5" | "mxl"
+    )
 }
 
 /// One tune of a file that can be imported.
@@ -91,6 +111,19 @@ pub fn tunes(path: &Path) -> Result<Vec<Tune>> {
     }
 }
 
+/// Imports tune `sub` as [`import`] does, keeping the original music
+/// (for a chiptune or module) to play beside the tab.
+pub fn import_with_original(path: &Path, sub: Option<u32>) -> Result<(Document, Option<Original>)> {
+    let d = import(path, sub)?;
+    let name = path.to_string_lossy();
+    let o = if Original::playable(&name) {
+        Original::from_file(path, sub).ok()
+    } else {
+        None
+    };
+    Ok((d, o))
+}
+
 /// Imports tune `sub` of a MIDI file or chiptune as tab.
 pub fn import(path: &Path, sub: Option<u32>) -> Result<Document> {
     #[cfg(feature = "import")]
@@ -110,11 +143,24 @@ pub fn import(path: &Path, sub: Option<u32>) -> Result<Document> {
 
 /// Saves the document in the format the path's extension names.
 pub fn save(d: &Document, path: &Path) -> Result<()> {
+    save_with_original(d, path, None)
+}
+
+/// Saves the document, with the original game music in it where the
+/// format has room (GP5 and MXL; see [`crate::original`]).
+pub fn save_with_original(d: &Document, path: &Path, original: Option<&Original>) -> Result<()> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let bytes = doc::write(d, &name).map_err(|e| anyhow!("{e}"))?;
+    let mut bytes = doc::write(d, &name).map_err(|e| anyhow!("{e}"))?;
+    if let Some(o) = original {
+        match doc::extension(&name).as_str() {
+            "gp5" => original::append_to_gp5(&mut bytes, o)?,
+            "mxl" => bytes = original::add_to_mxl(&bytes, o)?,
+            _ => {}
+        }
+    }
     // Written beside it first, so a failure leaves the old file whole.
     let tmp = path.with_extension(format!("{}.part", doc::extension(&name)));
     std::fs::write(&tmp, &bytes).map_err(|e| anyhow!("can't write {}: {e}", path.display()))?;
@@ -219,4 +265,67 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok(out)
+}
+
+/// Whether `name` holds every word of `query` (case aside).
+pub fn matches(name: &str, query: &str) -> bool {
+    let n = name.to_lowercase();
+    query
+        .split_whitespace()
+        .all(|w| n.contains(&w.to_lowercase()))
+}
+
+/// Looks through every folder below `root` for what Tabby reads (and
+/// folders) whose names hold every word of `query`, nearest first;
+/// `found` gets them a folder at a time and returns false to stop.
+pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> bool) {
+    use std::collections::{HashSet, VecDeque};
+    if query.trim().is_empty() {
+        return;
+    }
+    let mut queue = VecDeque::from([root.to_path_buf()]);
+    // Symlinked folders can loop.
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    while let Some(dir) = queue.pop_front() {
+        if !seen.insert(std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone())) {
+            continue;
+        }
+        let Ok(entries) = list_dir(&dir) else {
+            continue;
+        };
+        let mut hits = Vec::new();
+        for e in entries {
+            if e.dir {
+                queue.push_back(e.path.clone());
+            }
+            if matches(&e.name, query) {
+                hits.push(e);
+            }
+        }
+        if !hits.is_empty() && !found(hits) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn searches_below() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("Games/Mega");
+        std::fs::create_dir_all(&sub).unwrap();
+        save(&Document::new(), &sub.join("Boss Theme.gp5")).unwrap();
+        save(&Document::new(), &dir.path().join("Other.gp5")).unwrap();
+        std::fs::write(sub.join("notes boss.txt"), b"x").unwrap();
+        let mut got = Vec::new();
+        search(dir.path(), "boss THEME", &mut |h| {
+            got.extend(h.into_iter().map(|e| e.name));
+            true
+        });
+        assert_eq!(got, vec!["Boss Theme.gp5"]);
+        assert!(matches("Mega Man 2.nsf", "man mega"));
+    }
 }

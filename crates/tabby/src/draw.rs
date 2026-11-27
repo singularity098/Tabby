@@ -7,6 +7,7 @@
 use slint::{ModelRc, SharedString, VecModel};
 use tabby_core::layout::{Layout, Row};
 use tabby_core::paint::{self, Layer, TextKind};
+use tabby_core::NoteRef;
 
 use crate::{BarItem, MarkItem, NoteItem, PageTextItem, PaperItem, RestItem, RowItem};
 
@@ -15,7 +16,7 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
 }
 
 /// The rows, scaled by `s`.
-pub fn rows(l: &Layout, s: f32) -> Vec<RowItem> {
+pub fn rows(l: &Layout, s: f32, picked: &[NoteRef]) -> Vec<RowItem> {
     let n = l.rows.len();
     let total = l.height;
     let mut out = Vec::with_capacity(n);
@@ -28,11 +29,13 @@ pub fn rows(l: &Layout, s: f32) -> Vec<RowItem> {
         } else {
             r.y + r.height
         };
-        let start = if l.pages.is_empty() { r.y } else { from };
-        let mut item = row(l, r, s);
+        // Each item starts where the one before ended: the view places
+        // it at `y - lead`, the title above the first row in its lead.
+        let start = from;
+        let mut item = row(l, r, s, picked);
         item.lead = (r.y - start) * s;
         item.height = (to - r.y) * s;
-        if !l.pages.is_empty() {
+        {
             let papers: Vec<PaperItem> = l
                 .pages
                 .iter()
@@ -68,7 +71,7 @@ pub fn rows(l: &Layout, s: f32) -> Vec<RowItem> {
     out
 }
 
-fn row(l: &Layout, r: &Row, s: f32) -> RowItem {
+fn row(l: &Layout, r: &Row, s: f32, picked: &[NoteRef]) -> RowItem {
     let mut p = paint::paint_row_of(l, r);
     paint::scale(&mut p, s);
     let marks_of = |kind: TextKind| -> Vec<MarkItem> {
@@ -117,6 +120,12 @@ fn row(l: &Layout, r: &Row, s: f32) -> RowItem {
             text: n.text.as_str().into(),
             dim: n.dim,
             second: n.voice > 0,
+            selected: picked.contains(&NoteRef {
+                measure: n.measure,
+                voice: n.voice,
+                beat: n.beat,
+                string: n.string,
+            }),
         })
         .collect();
     let marks = r

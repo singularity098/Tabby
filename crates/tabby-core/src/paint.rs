@@ -360,9 +360,26 @@ fn tab_lines(l: &Layout, r: &Row, p: &mut PaintedRow, top: f32) {
     }
 }
 
-/// The note values below the tab (when no staff shows them).
+/// The note values below the tab (when no staff shows them): stems
+/// down from under the strings, beamed or flagged, and rests drawn as on
+/// a staff.
 fn rhythm(r: &Row, p: &mut PaintedRow, bottom: f32) {
     let stem_top = bottom + 9.0;
+    let curve = |x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32| Seg {
+        layer: Layer::Rhythm,
+        x0,
+        y0,
+        x1,
+        y1,
+        curve: Some((cx, cy)),
+        curve2: None,
+    };
+    // A beam: a thick line (three strokes close together).
+    let beam = |p: &mut PaintedRow, x0: f32, x1: f32, y: f32| {
+        for d in [0.0, 0.9, 1.8] {
+            p.segs.push(line(Layer::Rhythm, x0, y - d, x1, y - d));
+        }
+    };
     for m in &r.rhythm {
         if !m.tuplet.is_empty() {
             p.labels.push(Label {
@@ -374,14 +391,41 @@ fn rhythm(r: &Row, p: &mut PaintedRow, bottom: f32) {
             });
         }
         if m.rest {
-            let y = stem_top + 6.0;
-            if m.flags == 0 {
-                p.segs.push(line(Layer::Rhythm, m.x - 4.0, y, m.x + 4.0, y));
+            let (x, c) = (m.x, stem_top + 9.0);
+            if !m.stem {
+                // A whole rest hangs, a block.
+                beam(p, x - 4.0, x + 4.0, c - 2.0);
+            } else if m.half {
+                // A half rest sits, a block.
+                beam(p, x - 4.0, x + 4.0, c + 1.0);
+            } else if m.flags == 0 {
+                // A quarter rest: a zigzag with a hook.
+                let pts = [
+                    (x - 2.0, c - 7.5),
+                    (x + 2.0, c - 3.0),
+                    (x - 1.5, c),
+                    (x + 2.0, c + 3.5),
+                ];
+                for w in pts.windows(2) {
+                    p.segs
+                        .push(line(Layer::Rhythm, w[0].0, w[0].1, w[1].0, w[1].1));
+                }
+                p.segs
+                    .push(curve(x + 2.0, c + 3.5, x - 4.5, c + 2.0, x, c + 7.5));
             } else {
+                // Eighth and shorter: a slanting stem with a flag and dot
+                // for each.
+                let top = c - 5.0;
+                let foot = c + 4.0 + (m.flags as f32 - 1.0) * 3.0;
                 p.segs
-                    .push(line(Layer::Rhythm, m.x - 2.0, y - 4.0, m.x + 2.0, y));
-                p.segs
-                    .push(line(Layer::Rhythm, m.x + 2.0, y, m.x - 2.0, y + 6.0));
+                    .push(line(Layer::Rhythm, x + 2.5, top, x - 1.0, foot));
+                for k in 0..m.flags {
+                    let y = top + k as f32 * 3.6;
+                    let sx = x + 2.5 - 3.5 * (y - top) / (foot - top);
+                    p.segs
+                        .push(curve(sx - 5.0, y + 0.8, sx - 2.5, y + 2.2, sx, y));
+                    p.dots.push(Dot::circle(sx - 5.0, y, 1.4));
+                }
             }
             continue;
         }
@@ -393,9 +437,11 @@ fn rhythm(r: &Row, p: &mut PaintedRow, bottom: f32) {
         for k in 0..m.flags {
             let y = y1 - k as f32 * 4.0;
             if m.beam {
-                p.segs.push(line(Layer::Rhythm, m.x, y, m.next_x, y));
-            } else {
-                p.segs.push(line(Layer::Rhythm, m.x, y, m.x + 6.0, y - 4.0));
+                beam(p, m.x, m.next_x, y);
+            } else if !m.beamed_in {
+                // A flag sweeping up from the stem's end.
+                p.segs
+                    .push(curve(m.x, y, m.x + 7.0, y - 2.0, m.x + 5.0, y - 9.0));
             }
         }
         for d in 0..m.dots {

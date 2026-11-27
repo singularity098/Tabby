@@ -12,7 +12,7 @@ use tabby_core::files::{self, Kind, Tune};
 use tabby_core::layout::{self, Layout, Style};
 use tabby_core::settings::Settings;
 use tabby_core::tablature::doc::{self as tdoc, Duration, DYNAMICS};
-use tabby_core::{Editor, Effect, Session, GM_PROGRAMS, TUNINGS};
+use tabby_core::{Editor, Effect, NoteRef, Session, GM_PROGRAMS, TUNINGS};
 
 use crate::{
     Browser, Crumb, Edit, EffectItem, EffectRow, FileItem, Files, FxGroupItem, LibDir, MainWindow,
@@ -64,14 +64,28 @@ thread_local! {
     static APP: RefCell<Weak<RefCell<App>>> = const { RefCell::new(Weak::new()) };
 }
 
+/// What a layout was made for (see [`App::relayout`]).
+type LaidFor = (
+    u64,
+    i32,
+    usize,
+    Option<(usize, usize)>,
+    i32,
+    u8,
+    Vec<NoteRef>,
+);
+
 pub struct App {
     ui: slint::Weak<MainWindow>,
     s: Session,
     width: f32,
     layout: Layout,
     /// What the layout was made for: (generation, width, track, selection,
-    /// scale, view).
-    laid: (u64, i32, usize, Option<(usize, usize)>, i32, u8),
+    /// scale, view, notes picked).
+    laid: LaidFor,
+    /// The row the cursor was last seen in (the view scrolls when it
+    /// changes).
+    last_row: usize,
     /// The file browser: the folder shown and what's in it.
     browser_dir: Option<PathBuf>,
     /// The scale the tab is drawn at (the zoom, and pages fitted to the
@@ -87,7 +101,21 @@ pub struct App {
     reveal: i32,
     last_cursor: (usize, usize, usize, usize),
     fullscreen: bool,
+    /// The search below the browser's folder: its words, when it is due
+    /// to start, whether it is still looking, whether the list shows its
+    /// results. Each search has a number; results of older ones are
+    /// dropped.
+    search: String,
+    search_due: Option<Instant>,
+    searching: bool,
+    in_results: bool,
+    search_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    search_tx: std::sync::mpsc::Sender<(u64, Option<Vec<files::Entry>>)>,
+    search_rx: std::sync::mpsc::Receiver<(u64, Option<Vec<files::Entry>>)>,
 }
+
+/// The most search results listed.
+const SEARCH_LIMIT: usize = 2000;
 
 impl App {
     pub fn start(
@@ -96,12 +124,14 @@ impl App {
         opts: crate::StartOptions,
     ) -> anyhow::Result<Rc<RefCell<App>>> {
         let fullscreen = opts.fullscreen.unwrap_or(settings.fullscreen);
+        let (search_tx, search_rx) = std::sync::mpsc::channel();
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
             s: Session::new(settings),
             width: 900.0,
             layout: Layout::default(),
-            laid: (0, 0, 0, None, 0, 0),
+            laid: (0, 0, 0, None, 0, 0, Vec::new()),
+            last_row: usize::MAX,
             browser_dir: None,
             scale: 1.0,
             entries: Vec::new(),
@@ -114,6 +144,13 @@ impl App {
             reveal: 0,
             last_cursor: (usize::MAX, 0, 0, 0),
             fullscreen,
+            search: String::new(),
+            search_due: None,
+            searching: false,
+            in_results: false,
+            search_gen: Default::default(),
+            search_tx,
+            search_rx,
         }));
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
         Self::wire(&app, ui);
@@ -193,10 +230,20 @@ impl App {
             app,
             e,
             on_click,
-            |a, x: f32, y: f32, shift: bool, _ctrl: bool| a.click(x, y, shift)
+            |a, x: f32, y: f32, shift: bool, ctrl: bool| a.click(x, y, shift, ctrl)
         );
+        on!(
+            app,
+            e,
+            on_drag_select,
+            |a, x0: f32, y0: f32, x1: f32, y1: f32, add: bool| a.drag_select(x0, y0, x1, y1, add)
+        );
+        on!(app, e, on_set_dark_pages, |a, on: bool| {
+            a.s.settings.dark_pages = on;
+            a.s.settings.save();
+        });
         on!(app, e, on_double_click, |a, x: f32, y: f32| {
-            a.click(x, y, false);
+            a.click(x, y, false, false);
             a.s.seek_to_cursor();
         });
         on!(app, e, on_set_base, |a, b: i32| a
@@ -441,6 +488,22 @@ impl App {
             a.s.refresh();
             let ms = f as f64 * a.s.perf.end_ms;
             a.s.player.seek(ms);
+            // The cursor goes there too.
+            let track = a.s.editor.cursor.track;
+            if let Some(b) = a.s.perf.beat_at(track, ms) {
+                let (m, k) = (b.measure, b.beat);
+                let c = &mut a.s.editor.cursor;
+                c.measure = m;
+                c.voice = 0;
+                c.beat = k;
+                a.s.editor.clamp();
+            }
+        });
+        on!(app, p, on_set_sound, |a, i: i32| {
+            a.s.set_sound(i.clamp(0, 2) as u8);
+            if let Some(e) = a.s.player.original_error().filter(|_| i != 0) {
+                a.toast(&format!("The original music can't be played: {e}"), true);
+            }
         });
 
         let f = ui.global::<Files>();
@@ -511,6 +574,10 @@ impl App {
             if let Some(p) = a.s.settings.soundfonts().get(i as usize).cloned() {
                 a.s.choose_soundfont(&p);
             }
+        });
+        on!(app, pr, on_toggle_dark_pages, |a| {
+            a.s.settings.dark_pages = !a.s.settings.dark_pages;
+            a.s.settings.save();
         });
         on!(app, pr, on_toggle_audition, |a| {
             a.s.settings.audition = !a.s.settings.audition;
@@ -603,23 +670,68 @@ impl App {
                 a.browser_go(Some(d));
             }
         });
-        on!(app, b, on_add_dir, |a| {
+        on!(app, b, on_home, |a| {
+            let d = a.home_dir();
+            a.browser_go(d);
+        });
+        on!(app, b, on_set_search, |a, t: SharedString| a.set_search(&t));
+        on!(app, b, on_run_search, |a| {
+            if a.search_due.is_some() {
+                a.start_search();
+            }
+        });
+        on!(app, pr, on_add_lib_dir, |a, t: SharedString| {
+            let t = t.trim();
+            let p = match t.strip_prefix("~/") {
+                Some(rest) => std::env::var_os("HOME")
+                    .map(|h| PathBuf::from(h).join(rest))
+                    .unwrap_or_else(|| PathBuf::from(t)),
+                None => PathBuf::from(t),
+            };
+            if p.is_dir() {
+                a.add_lib_dir(p);
+            } else if !t.is_empty() {
+                a.toast(&format!("{t} isn't a folder"), true);
+            }
+        });
+        on!(app, pr, on_choose_lib_dir, |a| {
             let mut d =
                 rfd::FileDialog::new().set_title("A folder of tab files, MIDI files or chiptunes");
             if let Some(dir) = a.browser_dir.clone().or_else(|| a.start_dir()) {
                 d = d.set_directory(dir);
             }
             if let Some(dir) = d.pick_folder() {
-                if !a.s.settings.library.contains(&dir) {
-                    a.s.settings.library.push(dir.clone());
-                }
-                a.s.settings.save();
-                a.browser_go(Some(dir));
+                a.add_lib_dir(dir);
             }
         });
-        on!(app, b, on_remove_dir, |a, i: i32| {
-            if (i as usize) < a.s.settings.library.len() {
-                a.s.settings.library.remove(i as usize);
+        on!(app, pr, on_use_browser_dir, |a| {
+            if let Some(d) = a.browser_dir.clone() {
+                a.add_lib_dir(d);
+            }
+        });
+        on!(app, pr, on_remove_lib_dir, |a, i: i32| {
+            let lib = &mut a.s.settings.library;
+            if (i as usize) < lib.len() {
+                let gone = lib.remove(i as usize);
+                if a.s.settings.browser_home.as_ref() == Some(&gone) {
+                    a.s.settings.browser_home = None;
+                }
+                a.s.settings.save();
+                a.sync_browser();
+            }
+        });
+        on!(app, pr, on_move_lib_dir, |a, i: i32, d: i32| {
+            let lib = &mut a.s.settings.library;
+            let j = i + d;
+            if i >= 0 && j >= 0 && (i as usize) < lib.len() && (j as usize) < lib.len() {
+                lib.swap(i as usize, j as usize);
+                a.s.settings.save();
+                a.sync_browser();
+            }
+        });
+        on!(app, pr, on_set_home_dir, |a, i: i32| {
+            if let Some(d) = a.s.settings.library.get(i as usize).cloned() {
+                a.s.settings.browser_home = Some(d);
                 a.s.settings.save();
                 a.sync_browser();
             }
@@ -877,7 +989,7 @@ impl App {
         );
         self.toast_until = None;
         std::thread::spawn(move || {
-            let result = files::import(&p, sub).map_err(|e| e.to_string());
+            let result = files::import_with_original(&p, sub).map_err(|e| e.to_string());
             let _ = slint::invoke_from_event_loop(move || {
                 let app = APP.with(|a| a.borrow().upgrade());
                 let Some(app) = app else { return };
@@ -886,8 +998,9 @@ impl App {
                 };
                 a.busy = false;
                 match result {
-                    Ok(doc) => {
+                    Ok((doc, original)) => {
                         a.s.editor.load(doc);
+                        a.s.set_original(original);
                         a.s.path = None;
                         a.s.imported_from = Some(p.clone());
                         a.s.editor.dirty = true;
@@ -948,7 +1061,12 @@ impl App {
                 Ok(()) => {
                     let kind = files::kind(&p);
                     if kind == Kind::Tab {
-                        self.toast("Saved", false);
+                        let msg = match (&self.s.original, files::keeps_original(&p)) {
+                            (Some(_), true) => "Saved, with the original game music in it",
+                            (Some(_), false) => "Saved (the original game music is kept only in GP5 and compressed MusicXML)",
+                            _ => "Saved",
+                        };
+                        self.toast(msg, false);
                     } else {
                         self.toast(
                             &format!(
@@ -1025,17 +1143,7 @@ impl App {
 
     /// Shows a folder in the file browser (none: the first added, or home).
     fn browser_go(&mut self, dir: Option<PathBuf>) {
-        let dir = dir
-            .filter(|d| d.is_dir())
-            .or_else(|| {
-                self.s
-                    .settings
-                    .library
-                    .first()
-                    .cloned()
-                    .filter(|d| d.is_dir())
-            })
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        let dir = dir.filter(|d| d.is_dir()).or_else(|| self.home_dir());
         let Some(dir) = dir else { return };
         let ui = self.ui();
         let b = ui.global::<Browser>();
@@ -1054,6 +1162,10 @@ impl App {
             b.set_selected(-1);
             b.set_filter(SharedString::new());
         }
+        // A folder shown ends the search.
+        self.end_search();
+        self.search.clear();
+        b.set_search(SharedString::new());
         self.s.settings.browser_dir = Some(dir.clone());
         self.browser_dir = Some(dir);
         self.filter_browser();
@@ -1066,8 +1178,10 @@ impl App {
         let b = ui.global::<Browser>();
         let f = b.get_filter().to_lowercase();
         self.shown = (0..self.entries.len())
-            .filter(|&i| f.is_empty() || self.entries[i].name.to_lowercase().contains(&f))
+            .filter(|&i| f.is_empty() || files::matches(&self.entries[i].name, &f))
             .collect();
+        let root = self.browser_dir.clone().unwrap_or_default();
+        let in_results = self.in_results;
         let open = self.s.path.as_ref().or(self.s.imported_from.as_ref());
         let items: Vec<FileItem> = self
             .shown
@@ -1084,6 +1198,15 @@ impl App {
                         1
                     },
                     current: open == Some(&e.path),
+                    detail: if in_results {
+                        let parent = e.path.parent().unwrap_or(&root);
+                        ss(parent
+                            .strip_prefix(&root)
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .unwrap_or_else(|_| parent.to_string_lossy().into_owned()))
+                    } else {
+                        SharedString::new()
+                    },
                 }
             })
             .collect();
@@ -1094,7 +1217,19 @@ impl App {
             self.entries.iter().filter(|e| e.dir).count(),
             self.entries.iter().filter(|e| !e.dir).count(),
         );
-        if b.get_status().is_empty() || !self.entries.is_empty() {
+        if self.in_results {
+            let n = self.entries.len();
+            b.set_status(ss(format!(
+                "{}{n} found for “{}”{}",
+                if self.searching { "Searching… " } else { "" },
+                self.search.trim(),
+                if n >= SEARCH_LIMIT {
+                    " (the first ones)"
+                } else {
+                    ""
+                }
+            )));
+        } else if b.get_status().is_empty() || !self.entries.is_empty() {
             b.set_status(ss(format!(
                 "{dirs} folder{}, {tabs} file{}",
                 if dirs == 1 { "" } else { "s" },
@@ -1121,9 +1256,13 @@ impl App {
                     .unwrap_or_else(|| d.to_string_lossy().into_owned())),
                 path: ss(d.to_string_lossy()),
                 current: cur.starts_with(d),
+                home: self.s.settings.browser_home.as_ref() == Some(d),
             })
             .collect();
-        b.set_dirs(ModelRc::new(VecModel::from(dirs)));
+        b.set_dirs(ModelRc::new(VecModel::from(dirs.clone())));
+        let pr = ui.global::<Prefs>();
+        pr.set_lib_dirs(ModelRc::new(VecModel::from(dirs)));
+        pr.set_browser_dir(ss(cur.to_string_lossy()));
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let mut crumbs = Vec::new();
         let mut p = Some(cur.as_path());
@@ -1150,6 +1289,125 @@ impl App {
         b.set_can_up(cur.parent().is_some());
     }
 
+    /// Where the browser starts: the home folder chosen in Settings, else
+    /// the first of the folders, else the user's home.
+    fn home_dir(&self) -> Option<PathBuf> {
+        let st = &self.s.settings;
+        st.browser_home
+            .clone()
+            .filter(|d| d.is_dir())
+            .or_else(|| st.library.iter().find(|d| d.is_dir()).cloned())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+    }
+
+    fn add_lib_dir(&mut self, dir: PathBuf) {
+        if !self.s.settings.library.contains(&dir) {
+            self.s.settings.library.push(dir.clone());
+        }
+        self.s.settings.save();
+        self.browser_go(Some(dir));
+    }
+
+    // ------------------------------------------------------------ search
+
+    fn set_search(&mut self, text: &str) {
+        self.search = text.to_string();
+        if text.trim().is_empty() {
+            let was = self.in_results;
+            self.end_search();
+            if was {
+                // Back to the folder, keeping the filter.
+                if let Some(d) = &self.browser_dir {
+                    self.entries = files::list_dir(d).unwrap_or_default();
+                }
+                self.filter_browser();
+            }
+        } else {
+            self.search_due = Some(Instant::now() + StdDuration::from_millis(300));
+        }
+    }
+
+    /// Stops any search; the list is left as it is.
+    fn end_search(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.search_gen.fetch_add(1, Ordering::SeqCst);
+        self.search_due = None;
+        self.searching = false;
+        self.in_results = false;
+        let ui = self.ui();
+        let b = ui.global::<Browser>();
+        b.set_searching(false);
+        b.set_in_results(false);
+    }
+
+    fn start_search(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.search_due = None;
+        let Some(root) = self.browser_dir.clone() else {
+            return;
+        };
+        let query = self.search.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.in_results = true;
+        self.searching = true;
+        self.entries.clear();
+        {
+            let ui = self.ui();
+            let b = ui.global::<Browser>();
+            b.set_in_results(true);
+            b.set_searching(true);
+            b.set_serial(b.get_serial() + 1);
+            b.set_selected(-1);
+        }
+        self.filter_browser();
+        let (tx, current) = (self.search_tx.clone(), self.search_gen.clone());
+        std::thread::spawn(move || {
+            let mut count = 0;
+            files::search(&root, &query, &mut |hits| {
+                if current.load(Ordering::SeqCst) != gen {
+                    return false;
+                }
+                count += hits.len();
+                let _ = tx.send((gen, Some(hits)));
+                count < SEARCH_LIMIT
+            });
+            let _ = tx.send((gen, None));
+        });
+    }
+
+    /// Takes in what the search found since the last tick (and starts one
+    /// that is due).
+    fn take_search_results(&mut self) {
+        use std::sync::atomic::Ordering;
+        if self.search_due.is_some_and(|t| Instant::now() >= t) {
+            self.start_search();
+        }
+        let gen = self.search_gen.load(Ordering::SeqCst);
+        let mut changed = false;
+        while let Ok((g, hits)) = self.search_rx.try_recv() {
+            if g != gen || !self.in_results {
+                continue;
+            }
+            changed = true;
+            match hits {
+                Some(h) => {
+                    let room = SEARCH_LIMIT.saturating_sub(self.entries.len());
+                    self.entries.extend(h.into_iter().take(room));
+                }
+                None => {
+                    self.searching = false;
+                    self.ui().global::<Browser>().set_searching(false);
+                }
+            }
+        }
+        if changed {
+            self.filter_browser();
+        }
+    }
+
     /// A double-click in the browser: into a folder, open a tab file,
     /// import anything else.
     fn browser_activate(&mut self, i: i32) {
@@ -1171,19 +1429,63 @@ impl App {
 
     // ------------------------------------------------------------ editing
 
-    fn click(&mut self, x: f32, y: f32, shift: bool) {
+    fn click(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) {
         let voice = self.s.editor.cursor.voice;
         let k = self.scale;
         if let Some((m, v, b, s)) = layout::hit(&self.layout, x / k, y / k, voice) {
             if shift {
                 self.s.editor.select_to(m);
+            } else if ctrl {
+                // A note added to (or taken from) those picked out.
+                if let Some(s) = s {
+                    self.s.editor.toggle_pick(NoteRef {
+                        measure: m,
+                        voice: v,
+                        beat: b,
+                        string: s,
+                    });
+                    self.s.editor.go(m, v, b, s);
+                }
             } else {
                 self.s.editor.selection = None;
+                self.s.editor.picked.clear();
                 let s = s.unwrap_or(self.s.editor.cursor.string);
                 self.s.editor.go(m, v, b, s);
             }
             if !self.s.player.status().playing {
                 self.s.seek_to_cursor();
+            }
+        }
+    }
+
+    /// A box dragged over the tab (in the sheet's pixels): the notes in
+    /// it picked out (added to those picked, with Ctrl).
+    fn drag_select(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, add: bool) {
+        let k = self.scale;
+        let (xa, xb) = (x0.min(x1) / k, x0.max(x1) / k);
+        let (ya, yb) = (y0.min(y1) / k, y0.max(y1) / k);
+        let l = &self.layout;
+        let mut found = Vec::new();
+        for r in &l.rows {
+            for n in &r.notes {
+                let y = r.y + tabby_core::paint::string_y(l, n.string as f32);
+                if n.x >= xa - 4.0 && n.x <= xb + 4.0 && y >= ya - 6.0 && y <= yb + 6.0 {
+                    found.push(NoteRef {
+                        measure: n.measure,
+                        voice: n.voice,
+                        beat: n.beat,
+                        string: n.string,
+                    });
+                }
+            }
+        }
+        self.s.editor.selection = None;
+        self.s.editor.pick(found, add);
+        if let Some(first) = self.s.editor.picked.first().copied() {
+            if !add {
+                self.s
+                    .editor
+                    .go(first.measure, first.voice, first.beat, first.string);
             }
         }
     }
@@ -1261,11 +1563,13 @@ impl App {
         } else if is(Key::PageDown) {
             e.next_bar();
         } else if is(Key::Backspace) {
-            e.delete_note();
+            if !e.delete_picked() {
+                e.delete_note();
+            }
         } else if is(Key::Delete) {
             if ctrl {
                 e.delete_bars();
-            } else {
+            } else if !e.delete_picked() {
                 e.delete_beat();
             }
         } else if is(Key::Insert) {
@@ -1277,7 +1581,9 @@ impl App {
         } else if is(Key::Return) && ctrl {
             e.append_bar();
         } else if is(Key::Escape) {
-            if e.selection.is_some() {
+            if !e.picked.is_empty() {
+                e.picked.clear();
+            } else if e.selection.is_some() {
                 e.selection = None;
             } else {
                 return false;
@@ -1404,6 +1710,7 @@ impl App {
             e.selection.map(|(a, b)| (a.min(b), a.max(b))),
             (scale * 100.0) as i32,
             view,
+            e.picks(),
         );
         if key == self.laid {
             return;
@@ -1433,7 +1740,7 @@ impl App {
             style,
             e.selection,
         );
-        let rows = crate::draw::rows(&self.layout, scale);
+        let rows = crate::draw::rows(&self.layout, scale, &self.laid.6);
         self.rows.set_vec(rows);
         let l = &self.layout;
         let ui = self.ui();
@@ -1467,7 +1774,7 @@ impl App {
         self.relayout();
         let ui = self.ui();
         ui.set_subtitle(ss(self.s.title()));
-        self.sync_cursor();
+        self.sync_cursor(false);
         self.sync_panel();
         self.sync_tracks();
         self.sync_files();
@@ -1475,24 +1782,35 @@ impl App {
         self.sync_prefs();
     }
 
-    fn sync_cursor(&mut self) {
+    fn sync_cursor(&mut self, following: bool) {
         let c = self.s.editor.cursor;
         let ui = self.ui();
         let g = ui.global::<Edit>();
         let k = self.scale;
+        let mut row_now = usize::MAX;
         if let Some((row, x, w)) = layout::find_beat(&self.layout, c.measure, c.voice, c.beat) {
+            row_now = row;
             g.set_cursor_row(row as i32);
             g.set_cursor_x(x * k);
             g.set_cursor_w(w.max(18.0) * k);
-            g.set_cursor_row_y(self.layout.rows[row].y * k);
+            // Where its notes are drawn (as the layout places them).
+            g.set_cursor_mid((x + 12.0_f32.min(w / 2.0)) * k);
+            let r = &self.layout.rows[row];
+            g.set_cursor_row_y(r.y * k);
+            g.set_cursor_row_h(r.height * k);
         }
         g.set_cursor_string(c.string as i32);
         let now = (c.track, c.measure, c.beat, c.voice);
-        if now != self.last_cursor {
-            self.last_cursor = now;
+        // Moved by hand: the view checks its row is in sight. Moved by the
+        // playing: only when it goes on to another row, so scrolling away
+        // while it plays is left alone until then.
+        let by_hand = now != self.last_cursor && !following;
+        if by_hand || row_now != self.last_row {
             self.reveal += 1;
             g.set_reveal(self.reveal);
         }
+        self.last_cursor = now;
+        self.last_row = row_now;
     }
 
     fn sync_panel(&mut self) {
@@ -1519,15 +1837,23 @@ impl App {
             )
         };
         let beat_no = c.beat + 1;
-        g.set_where(ss(format!(
-            "Bar {} · beat {} · {} · {}",
-            c.measure + 1,
-            beat_no,
-            sname,
-            d.name()
-        )));
+        let picks = e.picks().len();
+        g.set_notes_selected(picks as i32);
+        g.set_where(ss(if picks > 1 {
+            format!(
+                "{picks} notes selected · Delete takes them off, Alt+Up/Down transposes, Ctrl+Up/Down moves strings, Esc lets go"
+            )
+        } else {
+            format!(
+                "Bar {} · beat {} · {} · {}",
+                c.measure + 1,
+                beat_no,
+                sname,
+                d.name()
+            )
+        }));
         let note = e.note();
-        g.set_has_note(note.is_some());
+        g.set_has_note(note.is_some() || picks > 0);
         g.set_note_info(ss(match note {
             Some(n) if t.drums => format!("Drum {} ({})", n.fret, drum_name(n.fret)),
             Some(n) => {
@@ -1738,6 +2064,14 @@ impl App {
         p.set_metronome(self.s.settings.metronome);
         p.set_count_in(self.s.settings.count_in);
         p.set_follow(self.s.follow);
+        p.set_has_original(self.s.original.is_some());
+        p.set_original_name(ss(self
+            .s
+            .original
+            .as_ref()
+            .map(|o| o.name().to_string())
+            .unwrap_or_default()));
+        p.set_sound(self.s.settings.sound as i32);
         p.set_has_soundfont(self.s.player.has_soundfont());
         p.set_soundfont(ss(&self.s.soundfont_name));
         p.set_volume(self.s.settings.volume);
@@ -1790,6 +2124,9 @@ impl App {
         )));
         p.set_zoom(ss(format!("{}%", (self.zoom() * 100.0).round())));
         p.set_native_wayland(self.s.settings.native_wayland);
+        p.set_dark_pages(self.s.settings.dark_pages);
+        ui.global::<Edit>()
+            .set_dark_pages(self.s.settings.dark_pages);
         p.set_paper(if self.s.settings.page() == layout::Page::LETTER {
             1
         } else {
@@ -1797,8 +2134,10 @@ impl App {
         });
     }
 
-    /// Every 30 ms: the playhead, the time, and the toast's end.
+    /// Every 30 ms: the playhead, the time, the toast's end, and the
+    /// browser's search.
     fn tick(&mut self) {
+        self.take_search_results();
         if let Some(t) = self.toast_until {
             if Instant::now() >= t {
                 self.toast_until = None;
@@ -1860,7 +2199,7 @@ impl App {
             None => g.set_play_row(-1),
         }
         if self.s.editor.cursor != before {
-            self.sync_cursor();
+            self.sync_cursor(true);
             self.sync_panel();
         }
     }

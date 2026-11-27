@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 // The tab itself: rows of bars down a scrolling sheet, or down pages that
 // can be printed, with standard notation above the tab (either can be
 // hidden). The cursor sits on a beat and string, the playhead shows while
@@ -9,7 +9,7 @@ import { Edit, Transport, Files } from "state.slint";
 import { RowItem } from "types.slint";
 
 export component TabView inherits Rectangle {
-    background: Edit.page-mode ? Theme.bg.darker(20%) : Theme.surface;
+    background: Edit.page-mode ? (root.dark ? Theme.bg.darker(35%) : Theme.bg.darker(20%)) : Theme.surface;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.border;
@@ -23,27 +23,38 @@ export component TabView inherits Rectangle {
     init => { Edit.set-width(list.visible-width); }
 
     property <float> k: Edit.scale;
-    // On pages: ink on white paper.
+    // On pages: ink on paper, white or (the default) dark. Printing is
+    // always on white.
     property <bool> paper: Edit.page-mode;
-    property <color> ink: root.paper ? #1b1b1f : Theme.text;
-    property <color> ink-dim: root.paper ? #4a4a52 : Theme.text-dim;
-    property <color> ink-faint: root.paper ? #8a8a92 : Theme.text-faint;
-    property <color> staff-ink: root.paper ? #9c9ca4 : Theme.border-strong.brighter(30%);
-    property <color> note-bg: root.paper ? #ffffff : Theme.bg;
-    property <color> curve-ink: root.paper ? Theme.paint-b.darker(25%) : Theme.paint-b;
+    property <bool> dark: Edit.dark-pages;
+    property <color> paper-color: root.dark ? #212127 : #ffffff;
+    property <color> ink: !root.paper ? Theme.text : root.dark ? #e4e4ea : #1b1b1f;
+    property <color> ink-dim: !root.paper ? Theme.text-dim : root.dark ? #b4b4bc : #4a4a52;
+    property <color> ink-faint: !root.paper ? Theme.text-faint : root.dark ? #7c7c86 : #8a8a92;
+    property <color> staff-ink: !root.paper ? Theme.border-strong.brighter(30%) : root.dark ? #5c5c66 : #9c9ca4;
+    property <color> note-bg: root.paper ? root.paper-color : Theme.surface;
+    property <color> curve-ink: root.paper && !root.dark ? Theme.paint-b.darker(25%) : Theme.paint-b;
     // Where the page (or sheet) starts across the view.
     property <length> page-x: root.paper ? max(12px, (list.visible-width - Edit.page-width) / 2) : 0;
 
-    // Brings the cursor's row into view.
+    // A new row of the cursor that is not wholly in view (playing,
+    // following, or moved there) comes to the top.
     property <int> reveal: Edit.reveal;
     changed reveal => {
         let top = Edit.cursor-row-y;
-        if top < -list.viewport-y {
-            list.viewport-y = -max(0, top - 8px);
-        } else if top + Edit.row-height > -list.viewport-y + list.visible-height {
-            list.viewport-y = -max(0, min(top + Edit.row-height - list.visible-height + 8px, list.viewport-height - list.visible-height));
+        let bottom = top + Edit.cursor-row-h;
+        if top < -list.viewport-y || bottom > -list.viewport-y + list.visible-height {
+            // (The first row: the top of the sheet, title and all.)
+            list.viewport-y = -max(0, min(Edit.cursor-row == 0 ? 0 : top - 6px, list.viewport-height - list.visible-height));
         }
     }
+
+    // Dragging over the tab selects the notes in the box drawn.
+    property <bool> dragging;
+    property <length> drag-x0;
+    property <length> drag-y0;
+    property <length> drag-x1;
+    property <length> drag-y1;
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -53,20 +64,24 @@ export component TabView inherits Rectangle {
             reject
         }
 
-        list := ListView {
+        list := ScrollView {
             viewport-width: max(self.visible-width, Edit.page-width + 24px);
+            viewport-height: max(self.visible-height, Edit.content-height + 24px);
             for row[ri] in Edit.rows: Rectangle {
+                y: row.y - row.lead;
                 height: row.lead + row.height;
                 width: list.viewport-width;
+                // Only the rows near the view are made.
+                property <bool> near: self.y + self.height > -list.viewport-y - 300px && self.y < -list.viewport-y + list.visible-height + 300px;
 
                 // The pages behind the row.
+                if self.near: Rectangle {
                 for p in row.papers: Rectangle {
                     x: root.page-x;
                     y: p.y;
                     width: Edit.page-width;
                     height: p.h;
-                    background: #ffffff;
-                    drop-shadow-blur: 0;
+                    background: root.paper-color;
                 }
                 for t in row.ptexts: Text {
                     x: root.page-x + (t.align == 0 ? t.x : t.align == 1 ? t.x - self.preferred-width / 2 : t.x - self.preferred-width);
@@ -76,8 +91,9 @@ export component TabView inherits Rectangle {
                     font-size: t.size;
                     font-weight: t.bold ? Theme.regular : Theme.light;
                 }
+                }
 
-                Rectangle {
+                if self.near: Rectangle {
                     x: root.page-x;
                     y: row.lead;
                     width: root.paper ? Edit.page-width : list.visible-width;
@@ -201,7 +217,7 @@ export component TabView inherits Rectangle {
                     }
 
                     if ri == Edit.cursor-row && Edit.show-tab: Rectangle {
-                        x: Edit.cursor-x + Edit.cursor-w / 2 - 12px * root.k;
+                        x: Edit.cursor-mid - 12px * root.k;
                         y: Edit.above + (Edit.string-names.length - 1 - Edit.cursor-string) * Edit.gap - 9px * root.k;
                         width: 24px * root.k;
                         height: 18px * root.k;
@@ -353,8 +369,10 @@ export component TabView inherits Rectangle {
                             y: n.y - 8px * root.k;
                             width: note-text.preferred-width + 4px * root.k;
                             height: 16px * root.k;
-                            background: root.note-bg;
+                            background: n.selected ? Theme.paint-a.transparentize(35%) : root.note-bg;
                             border-radius: 3px;
+                            border-width: n.selected ? 1px : 0;
+                            border-color: Theme.paint-a;
                             note-text := Text {
                                 text: n.text;
                                 color: n.second ? Theme.paint-c : n.dim ? root.ink-dim : root.ink;
@@ -377,10 +395,30 @@ export component TabView inherits Rectangle {
                     }
 
                     TouchArea {
+                        // A click puts the cursor there (Shift: bars,
+                        // Ctrl: a note added to or taken from the notes
+                        // selected); a drag draws a box round notes.
                         pointer-event(e) => {
-                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                keys.focus();
-                                Edit.click(self.mouse-x, row.y + self.mouse-y, e.modifiers.shift, e.modifiers.control);
+                            if e.button == PointerEventButton.left {
+                                if e.kind == PointerEventKind.down {
+                                    keys.focus();
+                                    root.dragging = false;
+                                    Edit.click(self.mouse-x, row.y + self.mouse-y, e.modifiers.shift, e.modifiers.control);
+                                } else if e.kind == PointerEventKind.up && root.dragging {
+                                    root.dragging = false;
+                                    Edit.drag-select(root.drag-x0, root.drag-y0, root.drag-x1, root.drag-y1, e.modifiers.control);
+                                }
+                            }
+                        }
+                        moved => {
+                            if self.pressed && !root.dragging && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                                root.dragging = true;
+                                root.drag-x0 = self.pressed-x;
+                                root.drag-y0 = row.y + self.pressed-y;
+                            }
+                            if root.dragging {
+                                root.drag-x1 = self.mouse-x;
+                                root.drag-y1 = row.y + self.mouse-y;
                             }
                         }
                         double-clicked => { Edit.double-click(self.mouse-x, row.y + self.mouse-y); }
@@ -393,6 +431,18 @@ export component TabView inherits Rectangle {
                         }
                     }
                 }
+            }
+
+            // The box being dragged.
+            if root.dragging: Rectangle {
+                x: root.page-x + min(root.drag-x0, root.drag-x1);
+                y: min(root.drag-y0, root.drag-y1);
+                width: abs(root.drag-x1 - root.drag-x0);
+                height: abs(root.drag-y1 - root.drag-y0);
+                background: Theme.paint-a.transparentize(85%);
+                border-width: 1px;
+                border-color: Theme.paint-a.transparentize(30%);
+                border-radius: 2px;
             }
         }
     }

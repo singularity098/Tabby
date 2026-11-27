@@ -21,8 +21,18 @@ export global Edit {
     in property <length> play-x;
     // Bumped to scroll the cursor's row into view.
     in property <int> reveal;
-    // Where the cursor's row is down the sheet (for scrolling to it).
+    // Where the cursor's row is down the sheet, and how tall (for
+    // scrolling to it).
     in property <length> cursor-row-y;
+    in property <length> cursor-row-h: 120px;
+    // The middle of the cursor's beat's notes (its string's box).
+    in property <length> cursor-mid;
+    // Pages drawn dark (printing is always on white).
+    in property <bool> dark-pages: true;
+    callback set-dark-pages(bool);
+    // Notes selected (Ctrl+click, or a box dragged round them).
+    in property <int> notes-selected;
+    callback drag-select(length, length, length, length, bool);
     // The zoom: everything Rust hands over is already scaled; sizes in
     // the view are multiplied by it.
     in property <float> scale: 1;
@@ -188,6 +198,12 @@ export global Transport {
     callback cycle-soundfont(int);
     callback set-volume(float);
     callback seek(float);
+    // The original game music the song came from (imported, or saved in
+    // its file), and what plays: 0 the SoundFont, 1 the original, 2 both.
+    in property <bool> has-original;
+    in property <string> original-name;
+    in property <int> sound: 1;
+    callback set-sound(int);
 }
 
 // Files and the song's details.
@@ -232,6 +248,18 @@ export global Prefs {
     in property <bool> native-wayland;
     in property <int> paper;
     callback set-paper(int);
+    in property <bool> dark-pages: true;
+    callback toggle-dark-pages();
+    // The file browser's folders (in the order its chips show them), and
+    // the folder it shows now.
+    in property <[LibDir]> lib-dirs;
+    in property <string> browser-dir;
+    callback add-lib-dir(string);
+    callback choose-lib-dir();
+    callback use-browser-dir();
+    callback remove-lib-dir(int);
+    callback move-lib-dir(int, int);
+    callback set-home-dir(int);
     callback set-theme(int);
     callback choose-soundfont-dir();
     callback choose-soundfont-file();
@@ -263,4 +291,12 @@ export global Browser {
     callback remove-dir(int);
     callback set-filter(string);
     callback set-open(bool);
+    callback home();
+    // The search below the folder: its words, whether it is still
+    // looking, and whether the list shows what it found.
+    in-out property <string> search;
+    in property <bool> searching;
+    in property <bool> in-results;
+    callback set-search(string);
+    callback run-search();
 }

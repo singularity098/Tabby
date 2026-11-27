@@ -10,6 +10,7 @@ use tablature::doc::{perform, Document, Performance};
 
 use crate::editor::Editor;
 use crate::files::{self, Kind};
+use crate::original::Original;
 use crate::player::{self, Player};
 use crate::settings::Settings;
 
@@ -36,6 +37,9 @@ pub struct Session {
     pub follow: bool,
     /// The name of the SoundFont in use, or why there is none.
     pub soundfont_name: String,
+    /// The game music the song came from, played beside it and saved in
+    /// it (GP5, MXL).
+    pub original: Option<Original>,
 }
 
 impl Session {
@@ -56,7 +60,9 @@ impl Session {
             looping: false,
             follow: true,
             soundfont_name: String::new(),
+            original: None,
         };
+        s.player.set_source(s.settings.sound);
         s.load_soundfont();
         s.refresh();
         s
@@ -100,8 +106,9 @@ impl Session {
     pub fn open(&mut self, path: &Path) -> Result<()> {
         match files::kind(path) {
             Kind::Tab | Kind::ReadOnlyTab => {
-                let d = files::open(path)?;
+                let (d, original) = files::open_with_original(path)?;
                 self.editor.load(d);
+                self.set_original(original);
                 // A file Tabby can't write back keeps its name for Save As.
                 self.path = files::save_target(Some(path));
                 self.imported_from = if self.path.is_none() {
@@ -119,8 +126,9 @@ impl Session {
 
     /// Imports tune `sub` of a MIDI file or chiptune as a new document.
     pub fn import(&mut self, path: &Path, sub: Option<u32>) -> Result<()> {
-        let d = files::import(path, sub)?;
+        let (d, original) = files::import_with_original(path, sub)?;
         self.editor.load(d);
+        self.set_original(original);
         self.path = None;
         self.imported_from = Some(path.to_path_buf());
         // Never saved: changes are worth keeping.
@@ -139,6 +147,7 @@ impl Session {
     /// Starts a new song.
     pub fn new_document(&mut self) {
         self.editor.load(Document::new());
+        self.set_original(None);
         self.path = None;
         self.imported_from = None;
         self.player.stop();
@@ -159,7 +168,7 @@ impl Session {
         if path.extension().is_none() {
             path.set_extension("gp5");
         }
-        files::save(&self.editor.doc, &path)?;
+        files::save_with_original(&self.editor.doc, &path, self.original.as_ref())?;
         if files::kind(&path) == Kind::Tab {
             self.path = Some(path.clone());
             self.imported_from = None;
@@ -177,6 +186,40 @@ impl Session {
             self.path.as_deref().or(self.imported_from.as_deref()),
             ext,
         )
+    }
+
+    // ------------------------------------------------- original music
+
+    /// The game music to play beside the song (None: there is none).
+    pub fn set_original(&mut self, original: Option<Original>) {
+        if self.original == original {
+            return;
+        }
+        let feed = original.as_ref().and_then(|o| match o.unpack() {
+            Ok(p) => Some(std::sync::Arc::new(crate::feed::Feed::start(
+                p,
+                o.sub,
+                self.player.rate(),
+            ))),
+            Err(e) => {
+                log::warn!("can't unpack the original music: {e}");
+                None
+            }
+        });
+        self.player.set_original(feed);
+        self.original = original;
+    }
+
+    /// What plays: 0 the SoundFont, 1 the original music, 2 both.
+    pub fn set_sound(&mut self, sound: u8) {
+        self.settings.sound = sound.min(2);
+        self.player.set_source(self.settings.sound);
+        self.settings.save();
+    }
+
+    /// Whether the original music is what is heard (or part of it).
+    pub fn hearing_original(&self) -> bool {
+        self.original.is_some() && self.settings.sound != 0
     }
 
     // --------------------------------------------------------- playing

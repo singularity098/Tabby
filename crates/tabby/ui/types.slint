@@ -39,6 +39,8 @@ export struct NoteItem {
     dim: bool,
     // The second voice.
     second: bool,
+    // One of the notes selected.
+    selected: bool,
 }
 
 // A mark above the staff (P.M., let ring, bend amounts, text...).
@@ -133,6 +135,8 @@ export struct FileItem {
     // 0 folder, 1 tab file (opened), 2 MIDI file or chiptune (imported).
     kind: int,
     current: bool,
+    // In search results: the folder it is in (below the one searched).
+    detail: string,
 }
 
 // One level of the folder shown, in the browser's path bar.
@@ -146,4 +150,6 @@ export struct LibDir {
     label: string,
     path: string,
     current: bool,
+    // Where the file browser starts.
+    home: bool,
 }

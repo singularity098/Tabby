@@ -157,8 +157,10 @@ export component TrackBar inherits Rectangle {
 }
 
 // Playing: where the song is (a seek bar across the whole window), and
-// below it the transport, the practice speed, loop, metronome, count-in,
-// follow, the SoundFont and the volume.
+// below it the practice speed on the left, the transport in the middle
+// (the play button at the centre, with the metronome, count-in, loop and
+// follow beside it), and what it plays with on the right: the original
+// game music or the SoundFont, and the volume.
 export component TransportBar inherits Rectangle {
     background: #00000066;
     Rectangle { y: 0; height: 1px; background: Theme.border; }
@@ -184,7 +186,7 @@ export component TransportBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 horizontal-stretch: 1;
                 value: Transport.progress;
-                tip: "Where in the song: click or drag to go there";
+                tip: "Where in the song: click or drag to go there (the cursor goes too)";
                 released(v) => { Transport.seek(v); }
             }
             Text {
@@ -197,35 +199,23 @@ export component TransportBar inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: space-between;
+        row := Rectangle {
+            property <bool> normal: Transport.speed-text == "100%";
 
+            // The practice speed, on the left.
             HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.stop-solid; tip: "Stop: back to the start"; clicked => { Transport.stop(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; tip: "The bar before (Page Up)"; clicked => { Transport.prev-bar(); } }
-                PlayButton {
+                x: 0;
+                width: self.preferred-width;
+                spacing: 4px;
+                IconButton {
                     y: (parent.height - self.height) / 2;
-                    size: 50px;
-                    playing: Transport.state != 0;
-                    tip: Transport.state != 0 ? "Pause (Space)" : "Play from the cursor (Space)";
-                    clicked => { Transport.play-pause(); }
-                }
-                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; tip: "The bar after (Page Down)"; clicked => { Transport.next-bar(); } }
-            }
-
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: center;
-                Icon {
-                    y: (parent.height - self.height) / 2;
-                    width: 20px;
-                    height: 20px;
-                    line: Icons.speed-line;
+                    size: 34px;
+                    icon-size: 20px;
+                    icon: Icons.speed-line;
                     weight: 1.6;
-                    tint: Transport.speed-text == "100%" ? Theme.text-dim : Theme.accent;
+                    active: !row.normal;
+                    tip: row.normal ? "Practice speed: the song as written" : "Practice speed " + Transport.speed-text + ": click for the song's own speed";
+                    clicked => { Transport.reset-speed(); }
                 }
                 IconButton { y: (parent.height - self.height) / 2; size: 30px; icon-size: 14px; icon: Icons.minus; tip: "Slower, to learn it (<)"; clicked => { Transport.step-speed(-1); } }
                 Dropdown {
@@ -239,23 +229,54 @@ export component TransportBar inherits Rectangle {
                     picked(i) => { Transport.set-speed(i); }
                 }
                 IconButton { y: (parent.height - self.height) / 2; size: 30px; icon-size: 14px; icon: Icons.plus; tip: "Faster, to practise at speed (>)"; clicked => { Transport.step-speed(1); } }
-                ToolButton {
-                    y: (parent.height - self.height) / 2;
-                    text: "100%";
-                    enabled: Transport.speed-text != "100%";
-                    tip: "Back to the song's own speed";
-                    clicked => { Transport.reset-speed(); }
-                }
-                Rectangle { width: 6px; }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.loop-line; active: Transport.looping; tip: "Loop the selected bars (or the cursor's bar) (Ctrl+L)"; clicked => { Transport.toggle-loop(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.metronome-line; active: Transport.metronome; tip: "Metronome (M)"; clicked => { Transport.toggle-metronome(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.count-line; active: Transport.count-in; tip: "Count in a bar before playing"; clicked => { Transport.toggle-count-in(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.forward-line; active: Transport.follow; tip: "Follow the playing with the cursor"; clicked => { Transport.toggle-follow(); } }
             }
 
+            // The transport, the play button at the centre.
+            play := PlayButton {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 50px;
+                playing: Transport.state != 0;
+                tip: Transport.state != 0 ? "Pause (Space)" : "Play from the cursor (Space)";
+                clicked => { Transport.play-pause(); }
+            }
             HorizontalLayout {
+                x: play.x - 8px - self.width;
+                width: self.preferred-width;
+                spacing: 4px;
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.metronome-line; active: Transport.metronome; tip: "Metronome (M)"; clicked => { Transport.toggle-metronome(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.count-line; active: Transport.count-in; tip: "Count in a bar before playing"; clicked => { Transport.toggle-count-in(); } }
+                Rectangle { width: 10px; }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.stop-solid; tip: "Stop: back to the start"; clicked => { Transport.stop(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; tip: "The bar before (Page Up)"; clicked => { Transport.prev-bar(); } }
+            }
+            HorizontalLayout {
+                x: play.x + play.width + 8px;
+                width: self.preferred-width;
+                spacing: 4px;
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; tip: "The bar after (Page Down)"; clicked => { Transport.next-bar(); } }
+                Rectangle { width: 10px; }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.loop-line; active: Transport.looping; tip: "Loop the selected bars (or the cursor's bar) (Ctrl+L)"; clicked => { Transport.toggle-loop(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.eye-line; icon-solid: Icons.eye-solid; active: Transport.follow; tip: Transport.follow ? "Following the playing: the tab scrolls along (click to stop)" : "Follow the playing: the cursor and the tab go along with it"; clicked => { Transport.toggle-follow(); } }
+            }
+
+            // What it plays with, on the right.
+            HorizontalLayout {
+                x: parent.width - self.width;
+                width: self.preferred-width;
                 spacing: 6px;
-                alignment: end;
+                // Room beside the transport (it shrinks the lists first).
+                property <length> room: row.width / 2 - 190px - (Transport.has-original ? 112px : 0) - (Transport.has-soundfont ? 0 : 40px);
+                property <length> sf-width: max(90px, min(210px, self.room - 160px));
+                if Transport.has-original: Dropdown {
+                    y: (parent.height - self.height) / 2;
+                    width: 106px;
+                    items: ["SoundFont", "Original", "Both"];
+                    current: Transport.sound;
+                    list-width: 330px;
+                    tip: "What plays: the tab through the SoundFont, the original game music (" + Transport.original-name + "), or both together";
+                    picked(i) => { Transport.set-sound(i); }
+                }
                 Icon {
                     y: (parent.height - self.height) / 2;
                     width: 18px;
@@ -266,7 +287,7 @@ export component TransportBar inherits Rectangle {
                 }
                 Dropdown {
                     y: (parent.height - self.height) / 2;
-                    width: 210px;
+                    width: parent.sf-width;
                     items: Transport.soundfonts;
                     current: Transport.soundfont-index;
                     placeholder: Transport.soundfont;
@@ -293,7 +314,7 @@ export component TransportBar inherits Rectangle {
                 }
                 Scrubber {
                     y: (parent.height - self.height) / 2;
-                    width: 100px;
+                    width: max(60px, min(100px, parent.room - parent.sf-width - 60px));
                     value: Transport.volume;
                     tip: "Volume";
                     changed(v) => { Transport.set-volume(v); }

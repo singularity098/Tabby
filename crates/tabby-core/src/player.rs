@@ -16,6 +16,8 @@ use anyhow::{anyhow, Result};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use tablature::doc::perform::{Event, Msg, Performance};
 
+use crate::feed::Feed;
+
 /// How often (in frames) events are sent to the synthesizer.
 const BLOCK: usize = 64;
 
@@ -49,9 +51,18 @@ struct Engine {
     left: Vec<f32>,
     right: Vec<f32>,
     buffered: usize,
+    /// The original game music, and what is heard: 0 the SoundFont, 1 the
+    /// original, 2 both.
+    feed: Option<Arc<Feed>>,
+    source: u8,
 }
 
 impl Engine {
+    /// The original heard (rather than, or with, the SoundFont).
+    fn original_on(&self) -> bool {
+        self.source != 0 && self.feed.is_some()
+    }
+
     fn all_off(&mut self) {
         if let Some(s) = &mut self.synth {
             s.note_off_all(false);
@@ -88,6 +99,9 @@ impl Engine {
         self.next = self.events.partition_point(|e| e.ms < self.pos);
         self.next_click = self.clicks.partition_point(|c| c.0 < self.pos);
         self.replay_setup();
+        if let Some(f) = &self.feed {
+            f.seek(self.pos);
+        }
     }
 
     fn click(&mut self, accent: bool) {
@@ -99,15 +113,20 @@ impl Engine {
     }
 
     fn render(&mut self, frames: usize) {
-        let Some(_) = &self.synth else {
-            self.left[..frames].fill(0.0);
-            self.right[..frames].fill(0.0);
+        self.left[..frames].fill(0.0);
+        self.right[..frames].fill(0.0);
+        let original = self.original_on();
+        if self.synth.is_none() && !original {
             return;
-        };
+        }
+        // Only the original: the tab's notes aren't played (the metronome
+        // still is).
+        let notes = !(original && self.source == 1);
         let mut done = 0;
         while done < frames {
             let n = BLOCK.min(frames - done);
             let step = n as f64 * 1000.0 / self.rate as f64;
+            let mut mix = false;
             if let Some((left, wait, every)) = self.count_in {
                 let wait = wait - step;
                 if wait <= 0.0 {
@@ -121,12 +140,15 @@ impl Engine {
                 } else {
                     self.count_in = Some((left, wait, every));
                 }
-            } else if self.playing {
+            } else if self.playing && (!original || self.feed.as_ref().is_some_and(|f| f.ready())) {
+                // (While the original catches up after a seek, the song's
+                // clock waits for it.)
+                mix = original;
                 let to = self.pos + step * self.speed;
                 while self.next < self.events.len() && self.events[self.next].ms < to {
                     let e = self.events[self.next];
                     self.next += 1;
-                    let heard = self.audible.get(e.track).copied().unwrap_or(true);
+                    let heard = notes && self.audible.get(e.track).copied().unwrap_or(true);
                     let (st, a, b) = e.msg.bytes();
                     if !heard && matches!(e.msg, Msg::NoteOn { .. }) {
                         continue;
@@ -158,11 +180,22 @@ impl Engine {
                     self.pos = self.end;
                 }
             }
-            let s = self.synth.as_mut().unwrap();
-            s.render(
-                &mut self.left[done..done + n],
-                &mut self.right[done..done + n],
-            );
+            if let Some(s) = self.synth.as_mut() {
+                s.render(
+                    &mut self.left[done..done + n],
+                    &mut self.right[done..done + n],
+                );
+            }
+            if mix {
+                if let Some(f) = &self.feed {
+                    let gain = if self.source == 2 { 0.7 } else { 1.0 };
+                    f.mix(
+                        &mut self.left[done..done + n],
+                        &mut self.right[done..done + n],
+                        gain,
+                    );
+                }
+            }
             done += n;
         }
     }
@@ -215,6 +248,8 @@ impl Player {
             left: vec![0.0; 8192],
             right: vec![0.0; 8192],
             buffered: 0,
+            feed: None,
+            source: 1,
         }));
         let pos = Arc::new(AtomicU64::new(0));
         let playing = Arc::new(AtomicBool::new(false));
@@ -322,7 +357,47 @@ impl Player {
 
     /// The playing speed: 1 as written, 0.5 half as fast.
     pub fn set_speed(&self, speed: f64) {
-        self.with(|e| e.speed = speed.clamp(0.1, 4.0));
+        self.with(|e| {
+            e.speed = speed.clamp(0.1, 4.0);
+            if let Some(f) = &e.feed {
+                f.set_speed(e.speed, e.pos);
+            }
+        });
+    }
+
+    /// The rate the sound output plays at.
+    pub fn rate(&self) -> u32 {
+        self.with(|e| e.rate)
+    }
+
+    /// The original music to play beside the tab (None: there is none).
+    pub fn set_original(&self, feed: Option<Arc<Feed>>) {
+        self.with(|e| {
+            if let Some(f) = &feed {
+                f.set_speed(e.speed, e.pos);
+                f.seek(e.pos);
+            }
+            e.feed = feed;
+        });
+    }
+
+    /// What is heard: 0 the SoundFont, 1 the original (when there is
+    /// one), 2 both.
+    pub fn set_source(&self, source: u8) {
+        self.with(|e| {
+            if e.source != source {
+                e.source = source.min(2);
+                e.all_off();
+                if let Some(f) = &e.feed {
+                    f.seek(e.pos);
+                }
+            }
+        });
+    }
+
+    /// Why the original can't be played, if it can't.
+    pub fn original_error(&self) -> Option<String> {
+        self.with(|e| e.feed.as_ref().and_then(|f| f.error()))
     }
 
     pub fn set_volume(&self, v: f32) {

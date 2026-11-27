@@ -9,11 +9,14 @@ repository.workspace = true
 [features]
 default = ["import"]
 # MIDI files and chiptunes imported as tab, through Chippy.
-import = ["dep:chippy-tab"]
+import = ["dep:chippy-tab", "dep:chippy-core"]
 
 [dependencies]
 tablature.workspace = true
 chippy-tab = { workspace = true, optional = true }
+chippy-core = { workspace = true, optional = true }
+# The original music kept in MXL files and the GP5 payload.
+zip = { version = "2", default-features = false, features = ["deflate", "deflate64"] }
 anyhow.workspace = true
 log.workspace = true
 serde.workspace = true

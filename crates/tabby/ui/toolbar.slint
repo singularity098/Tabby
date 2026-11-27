@@ -77,6 +77,16 @@ export component ToolBar inherits Rectangle {
                 tip: "Page view: the song on pages, with its title, as it prints; screen view: rows as wide as the window";
                 picked(i) => { Edit.set-view-mode(i); root.done(); }
             }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                size: 34px;
+                icon-size: 18px;
+                icon: Icons.moon-line;
+                weight: 1.6;
+                active: Edit.dark-pages;
+                tip: Edit.dark-pages ? "Pages drawn dark (printing is always on white): click for white pages" : "Draw the pages dark (printing stays on white)";
+                clicked => { Edit.set-dark-pages(!Edit.dark-pages); root.done(); }
+            }
             Dropdown {
                 y: (parent.height - self.height) / 2;
                 width: 140px;

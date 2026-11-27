@@ -5,9 +5,11 @@
 
 pub mod actions;
 pub mod editor;
+pub mod feed;
 pub mod files;
 pub mod layout;
 pub mod notation;
+pub mod original;
 pub mod paint;
 pub mod player;
 pub mod print;
@@ -15,7 +17,7 @@ pub mod session;
 pub mod settings;
 pub mod view;
 
-pub use editor::{Cursor, Editor, Effect};
+pub use editor::{Cursor, Editor, Effect, NoteRef};
 pub use session::Session;
 pub use tablature;
 pub use tablature::doc::{Document, Duration, Track};
