@@ -1206,8 +1206,8 @@ impl Editor {
     }
 
     pub fn toggle_repeat_open(&mut self) {
-        let on = !self.doc.measures[self.selected().0].repeat_open;
-        let a = self.selected().0;
+        let a = self.repeat_range().map_or(self.selected().0, |r| r.0);
+        let on = !self.doc.measures[a].repeat_open;
         self.edit(|e| e.doc.measures[a].repeat_open = on);
     }
 
@@ -1216,6 +1216,43 @@ impl Editor {
     pub fn set_repeat_close(&mut self, times: u8) {
         let b = self.selected().1;
         self.edit(|e| e.doc.measures[b].repeat_close = times.saturating_sub(1));
+    }
+
+    /// The bars a repeat goes round: those selected, else the bars of the
+    /// notes picked out (repeats are whole bars), else none (the cursor's
+    /// bar alone, where a repeat's start and end are set one at a time).
+    pub fn repeat_range(&self) -> Option<(usize, usize)> {
+        if let Some((a, b)) = self.selection {
+            return Some((a.min(b), a.max(b)));
+        }
+        let picks = self.picks();
+        if !picks.is_empty() {
+            let a = picks.iter().map(|p| p.measure).min()?;
+            let b = picks.iter().map(|p| p.measure).max()?;
+            return Some((a, b));
+        }
+        None
+    }
+
+    /// A repeat round the selected bars (or those of the notes picked
+    /// out), played `times` in all: it starts at the first and ends at
+    /// the last, any repeat marks between them taken off so they make one
+    /// repeat (0 or 1 takes the repeat off them). With nothing selected,
+    /// the end of a repeat at the cursor's bar, as
+    /// [`Editor::set_repeat_close`].
+    pub fn set_repeat(&mut self, times: u8) {
+        let Some((a, b)) = self.repeat_range() else {
+            self.set_repeat_close(times);
+            return;
+        };
+        let on = times > 1;
+        self.edit(|e| {
+            for m in a..=b {
+                let head = &mut e.doc.measures[m];
+                head.repeat_open = on && m == a;
+                head.repeat_close = if on && m == b { times - 1 } else { 0 };
+            }
+        });
     }
 
     /// Toggles alternate ending `n` (1-based) on the selected bars.
@@ -1279,6 +1316,46 @@ impl Editor {
         });
     }
 
+    /// The cursor's track merged with track `other` (see
+    /// [`crate::merge`]): the merged track takes the cursor's track's
+    /// place and `other` goes, in one step to undo. The error says why it
+    /// couldn't be.
+    pub fn merge_with(&mut self, other: usize) -> Result<(), String> {
+        let me = self.cursor.track;
+        if !crate::merge::can_merge(&self.doc, me, other) {
+            return Err(if other == me || other >= self.doc.tracks.len() {
+                "Choose another track to merge with".into()
+            } else {
+                "Drums merge only with drums".into()
+            });
+        }
+        let merged = crate::merge::merged_track(&self.doc, &[me, other]).map_err(|e| {
+            let s = e.to_string();
+            let mut c = s.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or(s)
+        })?;
+        self.edit(|e| {
+            e.doc.tracks[me] = merged;
+            e.doc.tracks.remove(other);
+            e.cursor.track = if other < me { me - 1 } else { me };
+            e.cursor.beat = 0;
+            e.selection = None;
+            e.picked.clear();
+        });
+        Ok(())
+    }
+
+    /// The tracks the cursor's can be merged with: (index, name).
+    pub fn merge_choices(&self) -> Vec<(usize, String)> {
+        let me = self.cursor.track;
+        (0..self.doc.tracks.len())
+            .filter(|&i| crate::merge::can_merge(&self.doc, me, i))
+            .map(|i| (i, self.doc.tracks[i].name.clone()))
+            .collect()
+    }
+
     pub fn move_track(&mut self, i: usize, up: bool) {
         let j = if up { i.checked_sub(1) } else { Some(i + 1) };
         let Some(j) = j.filter(|&j| j < self.doc.tracks.len()) else {
@@ -1299,11 +1376,12 @@ impl Editor {
         self.edit(|e| f(&mut e.doc.tracks[i]));
     }
 
-    /// Mute and solo don't change the song for undo's sake.
+    /// Mute and solo don't change the song for undo's sake, nor make it
+    /// worth asking to save: they're listening, not editing (a song
+    /// saved for other reasons keeps them).
     pub fn toggle_mute(&mut self, i: usize) {
         if let Some(t) = self.doc.tracks.get_mut(i) {
             t.mute = !t.mute;
-            self.dirty = true;
             self.generation += 1;
         }
     }
@@ -1311,7 +1389,6 @@ impl Editor {
     pub fn toggle_solo(&mut self, i: usize) {
         if let Some(t) = self.doc.tracks.get_mut(i) {
             t.solo = !t.solo;
-            self.dirty = true;
             self.generation += 1;
         }
     }

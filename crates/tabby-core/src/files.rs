@@ -59,7 +59,8 @@ pub fn open(path: &Path) -> Result<Document> {
 /// Opens a tab file, with the original game music saved in it (in an
 /// MXL, or after the end of a GP5) if there is some.
 pub fn open_with_original(path: &Path) -> Result<(Document, Option<Original>)> {
-    let data = std::fs::read(path).map_err(|e| anyhow!("can't read {}: {e}", path.display()))?;
+    let real = materialize(path)?;
+    let data = std::fs::read(&real).map_err(|e| anyhow!("can't read {}: {e}", path.display()))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -95,7 +96,8 @@ pub struct Tune {
 pub fn tunes(path: &Path) -> Result<Vec<Tune>> {
     #[cfg(feature = "import")]
     {
-        Ok(chippy_tab::tunes(path)?
+        let real = materialize(path)?;
+        Ok(chippy_tab::tunes(&real)?
             .into_iter()
             .map(|t| Tune {
                 sub: t.sub,
@@ -117,7 +119,9 @@ pub fn import_with_original(path: &Path, sub: Option<u32>) -> Result<(Document, 
     let d = import(path, sub)?;
     let name = path.to_string_lossy();
     let o = if Original::playable(&name) {
-        Original::from_file(path, sub).ok()
+        // A file in an archive: its copy, with the files beside it (a
+        // mini PSF's library).
+        Original::from_file(&materialize(path)?, sub).ok()
     } else {
         None
     };
@@ -128,7 +132,8 @@ pub fn import_with_original(path: &Path, sub: Option<u32>) -> Result<(Document, 
 pub fn import(path: &Path, sub: Option<u32>) -> Result<Document> {
     #[cfg(feature = "import")]
     {
-        let mut d = chippy_tab::import_document(path, sub, None)?;
+        let real = materialize(path)?;
+        let mut d = chippy_tab::import_document(&real, sub, None)?;
         if d.info.title.trim().is_empty() {
             d.info.title = stem(path);
         }
@@ -179,7 +184,7 @@ pub fn to_bytes(d: &Document, name: &str, original: Option<&Original>) -> Result
 /// write that format.
 pub fn save_target(opened: Option<&Path>) -> Option<PathBuf> {
     let p = opened?;
-    (kind(p) == Kind::Tab).then(|| p.to_path_buf())
+    (kind(p) == Kind::Tab && in_archive(p).is_none()).then(|| p.to_path_buf())
 }
 
 /// A name to suggest for Save As: the file's own with `.gp5`, or the
@@ -242,6 +247,9 @@ pub struct Entry {
 /// What's in a folder that Tabby can use: its folders, then the files it
 /// opens or imports, each by name (case aside). Hidden ones are left out.
 pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
+    if let Some((archive, inside)) = in_archive(dir) {
+        return list_archive(&archive, &inside);
+    }
     let rd = std::fs::read_dir(dir).map_err(|e| anyhow!("can't read {}: {e}", dir.display()))?;
     let mut out: Vec<Entry> = rd
         .filter_map(|e| e.ok())
@@ -253,7 +261,9 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
             }
             let is_dir = std::fs::metadata(&path)
                 .map(|m| m.is_dir())
-                .unwrap_or(false);
+                .unwrap_or(false)
+                // An archive is browsed as a folder.
+                || is_archive(&path);
             let kind = if is_dir { Kind::Unknown } else { kind(&path) };
             if !is_dir && kind == Kind::Unknown {
                 return None;
@@ -272,6 +282,176 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok(out)
+}
+
+// ----------------------------------------------------------- archives
+
+/// Whether a file is an archive the browser goes into as a folder (zip,
+/// 7z, RAR, tar), as Chippy does.
+pub fn is_archive(p: &Path) -> bool {
+    #[cfg(feature = "import")]
+    {
+        chippy_core::archive::archive_kind(p).is_some()
+    }
+    #[cfg(not(feature = "import"))]
+    {
+        let _ = p;
+        false
+    }
+}
+
+/// A path inside an archive (the archive's own path, then what's inside
+/// it: `/music/Game.zip/Stage 1.nsf`): the archive on disk and the path
+/// inside it ('/'-separated; "" the archive's top). None for anything
+/// on disk itself.
+pub fn in_archive(p: &Path) -> Option<(PathBuf, String)> {
+    for a in p.ancestors() {
+        if a.as_os_str().is_empty() {
+            break;
+        }
+        match std::fs::metadata(a) {
+            Ok(m) if m.is_file() => {
+                if !is_archive(a) {
+                    return None;
+                }
+                let inside = p
+                    .strip_prefix(a)
+                    .ok()?
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                return Some((a.to_path_buf(), inside));
+            }
+            // A folder on disk: nothing below it is in an archive.
+            Ok(_) => return None,
+            Err(_) => continue,
+        }
+    }
+    None
+}
+
+/// Whether the browser can show `p`: a folder, an archive, or a folder in
+/// an archive.
+pub fn is_folder(p: &Path) -> bool {
+    if p.is_dir() {
+        return true;
+    }
+    match in_archive(p) {
+        Some((_, inside)) if inside.is_empty() => true,
+        #[cfg(feature = "import")]
+        Some((archive, inside)) => chippy_core::archive::list(&archive)
+            .map(|l| l.iter().any(|e| e.is_dir && e.path == inside))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// What's in folder `inside` of an archive, as [`list_dir`] lists a
+/// folder (archives within archives left out).
+fn list_archive(archive: &Path, inside: &str) -> Result<Vec<Entry>> {
+    #[cfg(feature = "import")]
+    {
+        use chippy_core::archive;
+        let all = archive::list(archive)
+            .map_err(|e| anyhow!("can't read {}: {e}", archive.display()))?;
+        let mut out: Vec<Entry> = archive::children(&all, inside)
+            .into_iter()
+            .filter_map(|e| {
+                let name = archive::name_of(&e.path).to_string();
+                if name.starts_with('.') || name == "__MACOSX" {
+                    return None;
+                }
+                let path = archive.join(&e.path);
+                let kind = if e.is_dir { Kind::Unknown } else { kind(&path) };
+                if !e.is_dir && kind == Kind::Unknown {
+                    return None;
+                }
+                Some(Entry {
+                    path,
+                    name,
+                    dir: e.is_dir,
+                    kind,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.dir
+                .cmp(&a.dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(out)
+    }
+    #[cfg(not(feature = "import"))]
+    {
+        let _ = inside;
+        Err(anyhow!("this build of Tabby can't read {}", archive.display()))
+    }
+}
+
+/// The most taken out of an archive beside the file asked for (the files
+/// it may need, such as a mini PSF's library).
+const BESIDE_LIMIT: u64 = 128 << 20;
+
+/// A file on disk to read for `p`: `p` itself, or for a file in an
+/// archive, a copy taken out into the temporary folder (with the files
+/// beside it in the archive, which some formats need).
+pub fn materialize(p: &Path) -> Result<PathBuf> {
+    if p.is_file() {
+        return Ok(p.to_path_buf());
+    }
+    let Some((archive, inside)) = in_archive(p) else {
+        return Err(anyhow!("{} isn't there", p.display()));
+    };
+    extract(&archive, &inside)
+}
+
+#[cfg(feature = "import")]
+fn extract(archive: &Path, inside: &str) -> Result<PathBuf> {
+    use chippy_core::archive;
+    use std::hash::{Hash, Hasher};
+    let all = archive::list(archive).map_err(|e| anyhow!("can't read {}: {e}", archive.display()))?;
+    let me = all
+        .iter()
+        .find(|e| !e.is_dir && e.path == inside)
+        .ok_or_else(|| anyhow!("{inside} isn't in {}", archive.display()))?;
+    let folder = archive::parent_of(inside).to_string();
+    // A folder of its own for each folder of each archive (as it is now).
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    archive.hash(&mut h);
+    folder.hash(&mut h);
+    if let Ok(t) = std::fs::metadata(archive).and_then(|m| m.modified()) {
+        t.hash(&mut h);
+    }
+    let dir = std::env::temp_dir()
+        .join("tabby-archives")
+        .join(format!("{:016x}", h.finish()));
+    std::fs::create_dir_all(&dir).map_err(|e| anyhow!("can't write {}: {e}", dir.display()))?;
+    let beside: Vec<_> = archive::children(&all, &folder)
+        .into_iter()
+        .filter(|e| !e.is_dir)
+        .collect();
+    let total: u64 = beside.iter().map(|e| e.size).sum();
+    let take: Vec<&archive::ArchiveEntry> = if total <= BESIDE_LIMIT {
+        beside.iter().collect()
+    } else {
+        vec![me]
+    };
+    for e in take {
+        let out = dir.join(archive::name_of(&e.path));
+        if out.metadata().is_ok_and(|m| m.len() == e.size) {
+            continue;
+        }
+        let data = archive::read(archive, &e.path)
+            .map_err(|err| anyhow!("can't read {} in {}: {err}", e.path, archive.display()))?;
+        std::fs::write(&out, &data[..]).map_err(|err| anyhow!("can't write {}: {err}", out.display()))?;
+    }
+    Ok(dir.join(archive::name_of(inside)))
+}
+
+#[cfg(not(feature = "import"))]
+fn extract(archive: &Path, _inside: &str) -> Result<PathBuf> {
+    Err(anyhow!("this build of Tabby can't read {}", archive.display()))
 }
 
 /// Whether `name` holds every word of `query` (case aside).
@@ -334,5 +514,52 @@ mod search_tests {
         });
         assert_eq!(got, vec!["Boss Theme.gp5"]);
         assert!(matches("Mega Man 2.nsf", "man mega"));
+    }
+
+    #[cfg(feature = "import")]
+    #[test]
+    fn goes_into_zip_files() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Document::new();
+        d.info.title = "Zipped".into();
+        let gp5 = to_bytes(&d, "a.gp5", None).unwrap();
+        let zp = dir.path().join("Songs.zip");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+        let opts: zip::write::SimpleFileOptions = Default::default();
+        z.start_file("Game/Stage 1.gp5", opts).unwrap();
+        z.write_all(&gp5).unwrap();
+        z.start_file("Game/readme.txt", opts).unwrap();
+        z.write_all(b"hi").unwrap();
+        z.finish().unwrap();
+
+        // The zip is listed as a folder, and gone into like one.
+        let top = list_dir(dir.path()).unwrap();
+        assert_eq!(top.len(), 1);
+        assert!(top[0].dir && top[0].name == "Songs.zip");
+        assert!(is_folder(&zp));
+        let inside = list_dir(&zp).unwrap();
+        assert_eq!(inside.len(), 1);
+        assert!(inside[0].dir && inside[0].name == "Game");
+        assert!(is_folder(&inside[0].path));
+        let files = list_dir(&inside[0].path).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "Stage 1.gp5");
+        let p = &files[0].path;
+        assert_eq!(
+            in_archive(p),
+            Some((zp.clone(), "Game/Stage 1.gp5".to_string()))
+        );
+        assert_eq!(in_archive(dir.path()), None);
+        // Opened from a copy; saved only somewhere else.
+        assert_eq!(open(p).unwrap().info.title, "Zipped");
+        assert_eq!(save_target(Some(p)), None);
+        // And found by a search.
+        let mut got = Vec::new();
+        search(dir.path(), "stage", &mut |h| {
+            got.extend(h.into_iter().map(|e| e.name));
+            true
+        });
+        assert_eq!(got, vec!["Stage 1.gp5"]);
     }
 }

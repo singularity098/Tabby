@@ -132,7 +132,8 @@ export struct FxGroupItem {
 // One row of the file browser.
 export struct FileItem {
     name: string,
-    // 0 folder, 1 tab file (opened), 2 MIDI file or chiptune (imported).
+    // 0 folder, 1 tab file (opened), 2 MIDI file or chiptune (imported),
+    // 3 archive (zip, 7z, RAR: gone into as a folder).
     kind: int,
     current: bool,
     // In search results: the folder it is in (below the one searched).

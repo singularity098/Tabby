@@ -17,7 +17,7 @@ pub struct StartOptions {
 /// Opens the window and runs until it is closed.
 pub fn run(opts: StartOptions) -> anyhow::Result<()> {
     let settings = tabby_core::settings::Settings::load();
-    desktop::select_backend(settings.native_wayland);
+    desktop::select_backend(settings.native_wayland, settings.window, settings.maximized);
     let ui = MainWindow::new()?;
     icons::install(&ui);
     let app = app::App::start(&ui, settings, opts)?;

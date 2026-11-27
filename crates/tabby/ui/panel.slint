@@ -126,6 +126,17 @@ export component SidePanel inherits Rectangle {
                         released(v) => { Tracks.set-pan(v); }
                     }
                 }
+                if Tracks.merge-names.length > 0: HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: "Merge"; width: 52px; }
+                    Dropdown {
+                        items: Tracks.merge-names;
+                        current: -1;
+                        placeholder: "with another track…";
+                        tip: "Merge another track into this one: their notes together, fingered afresh, a note both play kept once (as Chippy merges a tune's channels). Undo takes it apart.";
+                        picked(i) => { Tracks.merge(i); root.done(); }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 4px;
                     ToolButton { horizontal-stretch: 1; text: "Move left"; tip: "Move the track earlier in the list"; clicked => { Tracks.move(Tracks.current, true); } }

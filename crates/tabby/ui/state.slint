@@ -48,7 +48,7 @@ export global Edit {
     // Where a row starts (the page's margin).
     in property <length> left;
     in property <length> sp: 8px;
-    // 0 pages, 1 screen.
+    // 0 screen, 1 pages.
     in property <int> view-mode;
     // 0 staff and tab, 1 tab, 2 staff.
     in property <int> notation;
@@ -87,6 +87,9 @@ export global Edit {
     in property <string> tempo;
     in property <bool> repeat-open;
     in property <int> repeat-times;
+    // The bars a repeat set now goes round (0: the cursor's bar only, where
+    // its start and end are set one at a time).
+    in property <int> repeat-bars;
     in property <string> endings;
     in property <string> marker;
     in property <[string]> keys;
@@ -146,6 +149,13 @@ export global Tracks {
     in property <bool> drums;
     in property <float> volume;
     in property <float> pan;
+    // The panel down the right (the track and the song) shown.
+    in-out property <bool> panel-open: true;
+    callback set-panel-open(bool);
+    // The tracks the current one can be merged with (as Chippy merges a
+    // tune's channels), and merging with one of them (an index into it).
+    in property <[string]> merge-names;
+    callback merge(int);
     callback select(int);
     callback toggle-mute(int);
     callback toggle-solo(int);
@@ -282,6 +292,9 @@ export global Browser {
     in-out property <string> filter;
     in property <int> serial;
     in-out property <bool> open: true;
+    // How wide it is (its right edge dragged); set-width keeps it.
+    in-out property <length> width: 280px;
+    callback set-width(length);
     callback activate(int);
     callback up();
     callback refresh();

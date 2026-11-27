@@ -146,7 +146,9 @@ impl Session {
                 }
             }
             "repeat-open" => e.toggle_repeat_open(),
-            "repeat-times" => e.set_repeat_close(arg.clamp(0, 32) as u8),
+            // Round the selected bars (or picked notes' bars), else the
+            // end of a repeat at the cursor's bar.
+            "repeat-times" => e.set_repeat(arg.clamp(0, 32) as u8),
             "endings" => {
                 let bits = parse_endings(text);
                 e.with_measures(move |m| m.endings = bits);
@@ -173,6 +175,22 @@ impl Session {
                 e.add_track(new_track(arg, n));
             }
             "remove-track" => e.remove_track(arg.max(0) as usize),
+            // The cursor's track merged with track `arg`.
+            "merge-track" => {
+                let name = e
+                    .doc
+                    .tracks
+                    .get(arg.max(0) as usize)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_default();
+                return Some(match e.merge_with(arg.max(0) as usize) {
+                    Ok(()) => {
+                        self.update_audible();
+                        format!("Merged {name} into this track (undo takes it apart)")
+                    }
+                    Err(why) => why,
+                });
+            }
             "move-track" => e.move_track(e.cursor.track, arg < 0),
             "rename" => {
                 let i = e.cursor.track;
@@ -244,7 +262,7 @@ impl Session {
             "speed-step" => self.step_speed(arg > 0),
             "speed-reset" => self.set_speed(1.0),
             "view-mode" => {
-                self.settings.page_view = arg == 0;
+                self.settings.pages = arg == 1;
                 self.settings.save();
             }
             "notation" => {
@@ -324,5 +342,77 @@ mod tests {
         assert_eq!(s.editor.doc.info.title, "Hello");
         assert_eq!(parse_endings("1, 3"), 0b101);
         assert!(s.act("nonsense", 0, "").is_some());
+    }
+
+    #[test]
+    fn repeats_the_selected_bars() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TABBY_HOME", dir.path());
+        let mut s = Session::new(Settings::default());
+        for _ in 0..3 {
+            s.act("append-bar", 0, "");
+        }
+        // Nothing selected: the end of a repeat at the cursor's bar.
+        s.act("repeat-times", 2, "");
+        let m = &s.editor.doc.measures;
+        assert!(!m[3].repeat_open && m[3].repeat_close == 1);
+        s.act("undo", 0, "");
+        // Bars 2 to 3 selected: one repeat round them.
+        s.editor.cursor.measure = 1;
+        s.act("select-to", 2, "");
+        assert_eq!(s.view().repeat_bars, 2);
+        s.act("repeat-times", 3, "");
+        let m = &s.editor.doc.measures;
+        assert!(m[1].repeat_open && m[1].repeat_close == 0);
+        assert!(!m[2].repeat_open && m[2].repeat_close == 2);
+        assert!(!m[0].repeat_open && !m[3].repeat_open && m[3].repeat_close == 0);
+        assert_eq!(s.view().repeat_times, 3);
+        assert!(s.view().repeat_open);
+        // And off again.
+        s.act("repeat-times", 1, "");
+        assert!(s.editor.doc.measures.iter().all(|h| !h.repeat_open && h.repeat_close == 0));
+        // Notes picked out across bars 1 to 4 count as those bars.
+        s.act("clear-selection", 0, "");
+        s.editor.picked = vec![
+            crate::NoteRef { measure: 0, voice: 0, beat: 0, string: 0 },
+            crate::NoteRef { measure: 3, voice: 0, beat: 0, string: 0 },
+        ];
+        for m in [0, 3] {
+            s.editor.cursor = crate::Cursor { measure: m, ..Default::default() };
+            s.editor.digit(5);
+        }
+        assert_eq!(s.editor.repeat_range(), Some((0, 3)));
+        s.act("repeat-times", 2, "");
+        assert!(s.editor.doc.measures[0].repeat_open);
+        assert_eq!(s.editor.doc.measures[3].repeat_close, 1);
+    }
+
+    #[test]
+    fn merges_tracks_and_imports_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TABBY_HOME", dir.path());
+        let mut s = Session::new(Settings::default());
+        s.act("digit", 3, "");
+        s.act("add-track", 0, "");
+        s.act("right", 0, "");
+        s.act("digit", 5, "");
+        assert_eq!(s.view().merge_choices, vec![(0, "Guitar".to_string())]);
+        let msg = s.act("merge-track", 0, "").unwrap();
+        assert!(msg.starts_with("Merged"), "{msg}");
+        assert_eq!(s.editor.doc.tracks.len(), 1);
+        assert_eq!(s.editor.doc.tracks[0].name, "Guitar 2 + Guitar");
+        let notes = s.editor.doc.tracks[0]
+            .bars
+            .iter()
+            .flat_map(|b| b.voices.iter().flatten())
+            .filter(|b| !b.is_rest())
+            .count();
+        assert_eq!(notes, 2);
+        s.act("undo", 0, "");
+        assert_eq!(s.editor.doc.tracks.len(), 2);
+        // Muting is listening, not editing.
+        s.editor.dirty = false;
+        s.act("mute", 0, "");
+        assert!(!s.editor.dirty);
     }
 }

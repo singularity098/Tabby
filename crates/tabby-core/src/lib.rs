@@ -8,6 +8,7 @@ pub mod editor;
 pub mod feed;
 pub mod files;
 pub mod layout;
+pub mod merge;
 pub mod notation;
 pub mod original;
 pub mod paint;

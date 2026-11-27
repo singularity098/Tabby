@@ -31,8 +31,10 @@ pub struct Settings {
     pub native_wayland: bool,
     /// The tab's zoom.
     pub tab_scale: f32,
-    /// Laid out on pages (else on one sheet as wide as the window).
-    pub page_view: bool,
+    /// Laid out on pages (else the screen view, the default: one sheet as
+    /// wide as the window). Named anew (it was `page_view`) so that the
+    /// screen view is where everyone starts.
+    pub pages: bool,
     /// The paper pages are laid out on: "A4" or "Letter".
     pub paper: String,
     /// Standard notation shown.
@@ -45,6 +47,14 @@ pub struct Settings {
     pub browser_dir: Option<PathBuf>,
     /// The file browser shown (the desktop's left sidebar).
     pub browser_open: bool,
+    /// How wide the file browser is (the desktop's; dragged by its edge).
+    pub browser_width: f32,
+    /// The track and song panel shown (the desktop's right sidebar).
+    pub side_open: bool,
+    /// Where the desktop's window was and how big (the size it has when
+    /// not maximised), and whether it was maximised.
+    pub window: Option<WindowPlace>,
+    pub maximized: bool,
     /// The folder the file browser starts in (one of `library`).
     pub browser_home: Option<PathBuf>,
     /// The page view drawn dark (pages printed stay white).
@@ -52,6 +62,17 @@ pub struct Settings {
     /// What plays a song imported from game music: 0 the SoundFont, 1 the
     /// original music, 2 both.
     pub sound: u8,
+}
+
+/// A window's place on the screen: its top left corner in physical pixels
+/// (None where the window system doesn't say, as on Wayland) and its size
+/// inside, in the window's own (logical) pixels.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct WindowPlace {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Settings {
@@ -81,13 +102,17 @@ impl Default for Settings {
             zoom: 1.0,
             native_wayland: false,
             tab_scale: 1.0,
-            page_view: true,
+            pages: false,
             paper: "A4".into(),
             show_staff: true,
             show_tab: true,
             library: Vec::new(),
             browser_dir: None,
             browser_open: true,
+            browser_width: 280.0,
+            side_open: true,
+            window: None,
+            maximized: false,
             browser_home: None,
             dark_pages: true,
             sound: 1,

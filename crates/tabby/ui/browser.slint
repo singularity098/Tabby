@@ -33,10 +33,10 @@ component FileRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 18px;
             height: 18px;
-            line: root.item.kind == 0 ? Icons.folder-line : root.item.kind == 1 ? Icons.guitar-line : Icons.chip-line;
+            line: root.item.kind == 0 ? Icons.folder-line : root.item.kind == 3 ? Icons.archive-line : root.item.kind == 1 ? Icons.guitar-line : Icons.chip-line;
             solid: root.item.kind == 2 ? Icons.chip-solid : "";
             weight: 1.6;
-            tint: root.item.kind == 0 ? Theme.paint-a : root.item.kind == 1 ? Theme.paint-b : Theme.paint-c;
+            tint: root.item.kind == 0 || root.item.kind == 3 ? Theme.paint-a : root.item.kind == 1 ? Theme.paint-b : Theme.paint-c;
         }
         Text {
             text: root.item.name;
@@ -62,7 +62,7 @@ component FileRow inherits Rectangle {
         double-clicked => { root.activate(); }
     }
     Tip {
-        text: root.item.kind == 1 ? "Double-click to open" : root.item.kind == 2 ? "Double-click to import as tab" : "";
+        text: root.item.kind == 1 ? "Double-click to open" : root.item.kind == 2 ? "Double-click to import as tab" : root.item.kind == 3 ? "Double-click to look inside" : "";
         hover: touch.has-hover && root.item.kind > 0;
         pressed: touch.pressed;
     }

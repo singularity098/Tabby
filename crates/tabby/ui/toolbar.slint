@@ -71,10 +71,10 @@ export component ToolBar inherits Rectangle {
             Dropdown {
                 y: (parent.height - self.height) / 2;
                 width: 124px;
-                items: ["Page view", "Screen view"];
+                items: ["Screen view", "Page view"];
                 current: Edit.view-mode;
                 list-width: 150px;
-                tip: "Page view: the song on pages, with its title, as it prints; screen view: rows as wide as the window";
+                tip: "Screen view: rows as wide as the window; page view: the song on pages, with its title, as it prints";
                 picked(i) => { Edit.set-view-mode(i); root.done(); }
             }
             IconButton {
@@ -229,14 +229,16 @@ export component ToolBar inherits Rectangle {
                 tip: "The key signature from this bar on";
                 picked(i) => { Edit.set-key(i); root.done(); }
             }
-            ToolButton { y: (parent.height - self.height) / 2; text: "|: Repeat"; active: Edit.repeat-open; tip: "A repeat starts here"; clicked => { Edit.toggle-repeat-open(); root.done(); } }
+            ToolButton { y: (parent.height - self.height) / 2; text: "|: Repeat"; active: Edit.repeat-open; tip: Edit.repeat-bars > 0 ? "A repeat starts at the first selected bar" : "A repeat starts here"; clicked => { Edit.toggle-repeat-open(); root.done(); } }
             Dropdown {
                 y: (parent.height - self.height) / 2;
                 width: 92px;
                 items: ["No :|", ":| x2", ":| x3", ":| x4", ":| x5", ":| x6", ":| x7", ":| x8"];
                 current: Edit.repeat-times <= 1 ? 0 : min(7, Edit.repeat-times - 1);
                 list-width: 120px;
-                tip: "A repeat ends here, played this many times";
+                tip: Edit.repeat-bars > 0
+                    ? "Repeat the " + (Edit.repeat-bars == 1 ? "selected bar" : Edit.repeat-bars + " selected bars") + " this many times (repeats go round whole bars)"
+                    : "A repeat ends here, played this many times (select bars, or notes across them, to repeat them all)";
                 picked(i) => { Edit.set-repeat-times(i + 1); root.done(); }
             }
             Field {

@@ -101,6 +101,8 @@ pub struct App {
     reveal: i32,
     last_cursor: (usize, usize, usize, usize),
     fullscreen: bool,
+    /// The window's place was kept for next time (on closing).
+    window_kept: bool,
     /// The search below the browser's folder: its words, when it is due
     /// to start, whether it is still looking, whether the list shows its
     /// results. Each search has a number; results of older ones are
@@ -112,6 +114,15 @@ pub struct App {
     search_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
     search_tx: std::sync::mpsc::Sender<(u64, Option<Vec<files::Entry>>)>,
     search_rx: std::sync::mpsc::Receiver<(u64, Option<Vec<files::Entry>>)>,
+}
+
+/// The window's size last time, if it's a size to open at.
+fn settings_window(app: &Rc<RefCell<App>>) -> Option<tabby_core::settings::WindowPlace> {
+    app.borrow()
+        .s
+        .settings
+        .window
+        .filter(|p| p.width >= 400 && p.height >= 300 && p.width < 20000 && p.height < 20000)
 }
 
 /// The most search results listed.
@@ -144,6 +155,7 @@ impl App {
             reveal: 0,
             last_cursor: (usize::MAX, 0, 0, 0),
             fullscreen,
+            window_kept: false,
             search: String::new(),
             search_due: None,
             searching: false,
@@ -181,6 +193,26 @@ impl App {
             ui.window().set_fullscreen(true);
             ui.set_fullscreen(true);
         }
+        // As big as it was last time, and maximised if it was.
+        if let Some(p) = settings_window(&app) {
+            ui.set_start_width(p.width as f32);
+            ui.set_start_height(p.height as f32);
+        }
+        if app.borrow().s.settings.maximized && !fullscreen {
+            ui.window().set_maximized(true);
+            ui.set_window_maximized(true);
+        }
+        // Once the window is up: maximised as it opened (for the title
+        // bar's button and the frame), and back on a screen if the one it
+        // was on last time is gone.
+        let weak = Rc::downgrade(&app);
+        slint::Timer::single_shot(StdDuration::ZERO, move || {
+            if let Some(app) = weak.upgrade() {
+                if let Ok(a) = app.try_borrow() {
+                    a.settle_window();
+                }
+            }
+        });
         // Closing the window asks about unsaved changes.
         let weak = Rc::downgrade(&app);
         ui.window().on_close_requested(move || {
@@ -189,6 +221,7 @@ impl App {
                     if !a.confirm_discard() {
                         return slint::CloseRequestResponse::KeepWindowShown;
                     }
+                    a.remember_window();
                 }
             }
             slint::CloseRequestResponse::HideWindow
@@ -196,11 +229,81 @@ impl App {
         Ok(app)
     }
 
+    /// The window as it opened: its maximised state shown, and moved onto
+    /// a screen when none holds its corner (a screen unplugged since).
+    fn settle_window(&self) {
+        let ui = self.ui();
+        if self.s.settings.maximized && !self.fullscreen {
+            // Again once it has settled: sizing it to fit its contents as it
+            // opens can take the maximising off.
+            let weak = self.ui.clone();
+            slint::Timer::single_shot(StdDuration::from_millis(250), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                use slint::winit_030::WinitWindowAccessor;
+                ui.window().with_winit_window(|w| w.set_maximized(true));
+                ui.window().set_maximized(true);
+                ui.set_window_maximized(true);
+            });
+        }
+        ui.set_window_maximized(ui.window().is_maximized() || self.s.settings.maximized);
+        self.with_winit(|w| {
+            let Ok(at) = w.outer_position() else { return };
+            let on_screen = w.available_monitors().any(|m| {
+                let (p, s) = (m.position(), m.size());
+                // Its top left corner, or a bit right of it (where the
+                // title bar can be grabbed), on this screen.
+                let (x, y) = (at.x + 60, at.y + 20);
+                x >= p.x && y >= p.y && x < p.x + s.width as i32 && y < p.y + s.height as i32
+            });
+            if !on_screen {
+                if let Some(m) = w.primary_monitor().or_else(|| w.available_monitors().next()) {
+                    let p = m.position();
+                    w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(
+                        p.x + 40,
+                        p.y + 40,
+                    ));
+                }
+            }
+        });
+    }
+
+    /// Keeps where the window is, how big, and whether it is maximised,
+    /// for next time (its size and place when maximised are those it
+    /// goes back to).
+    fn remember_window(&mut self) {
+        // Once, while the window is still up (closing hides it first).
+        if self.fullscreen || std::mem::replace(&mut self.window_kept, true) {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let maximized = ui.window().is_maximized();
+        let mut place = None;
+        self.with_winit(|w| {
+            if maximized || w.is_minimized() == Some(true) {
+                return;
+            }
+            let size = w.inner_size();
+            let at = w.outer_position().ok();
+            let k = ui.window().scale_factor().max(0.1);
+            place = Some(tabby_core::settings::WindowPlace {
+                x: at.map(|p| p.x),
+                y: at.map(|p| p.y),
+                width: (size.width as f32 / k).round() as u32,
+                height: (size.height as f32 / k).round() as u32,
+            });
+        });
+        self.s.settings.maximized = maximized;
+        if place.is_some() {
+            self.s.settings.window = place;
+        }
+    }
+
     fn ui(&self) -> MainWindow {
         self.ui.upgrade().expect("the window is gone")
     }
 
     pub fn shutdown(&mut self) {
+        self.remember_window();
         self.s.player.pause();
         self.s.settings.save();
     }
@@ -327,7 +430,7 @@ impl App {
         on!(app, e, on_set_repeat_times, |a, n: i32| a
             .s
             .editor
-            .set_repeat_close(n.clamp(0, 32) as u8));
+            .set_repeat(n.clamp(0, 32) as u8));
         on!(app, e, on_set_endings, |a, t: SharedString| {
             let bits = tabby_core::actions::parse_endings(&t);
             a.s.editor.with_measures(move |m| m.endings = bits);
@@ -351,7 +454,7 @@ impl App {
             }
         });
         on!(app, e, on_set_view_mode, |a, i: i32| {
-            a.s.settings.page_view = i == 0;
+            a.s.settings.pages = i == 1;
             a.s.settings.save();
         });
         on!(app, e, on_set_notation, |a, i: i32| {
@@ -388,6 +491,26 @@ impl App {
             .s
             .editor
             .remove_track(i as usize));
+        on!(app, t, on_merge, |a, i: i32| {
+            let choices = a.s.editor.merge_choices();
+            if let Some((other, name)) = choices.get(i.max(0) as usize).cloned() {
+                match a.s.editor.merge_with(other) {
+                    Ok(()) => {
+                        a.s.update_audible();
+                        a.toast(
+                            &format!("Merged {name} into this track (Ctrl+Z takes it apart)"),
+                            false,
+                        );
+                    }
+                    Err(why) => a.toast(&why, true),
+                }
+            }
+        });
+        on!(app, t, on_set_panel_open, |a, open: bool| {
+            a.s.settings.side_open = open;
+            a.s.settings.save();
+            a.ui().global::<Tracks>().set_panel_open(open);
+        });
         on!(app, t, on_move, |a, i: i32, up: bool| a
             .s
             .editor
@@ -729,6 +852,10 @@ impl App {
         });
         on!(app, b, on_set_filter, |a, _t: SharedString| a
             .filter_browser());
+        on!(app, b, on_set_width, |a, w: f32| {
+            a.s.settings.browser_width = w.clamp(120.0, 4000.0);
+            a.s.settings.save();
+        });
         on!(app, b, on_set_open, |a, open: bool| {
             a.s.settings.browser_open = open;
             a.s.settings.save();
@@ -844,6 +971,11 @@ impl App {
             .set_themes(ui.global::<Theme>().get_names());
         ui.global::<Browser>()
             .set_open(self.s.settings.browser_open);
+        let bw = self.s.settings.browser_width;
+        ui.global::<Browser>()
+            .set_width(if bw.is_finite() { bw.clamp(180.0, 4000.0) } else { 280.0 });
+        ui.global::<Tracks>()
+            .set_panel_open(self.s.settings.side_open);
         self.apply_zoom();
         let dir = self.s.settings.browser_dir.clone();
         self.browser_go(dir);
@@ -994,7 +1126,8 @@ impl App {
                         a.s.set_original(original);
                         a.s.path = None;
                         a.s.imported_from = Some(p.clone());
-                        a.s.editor.dirty = true;
+                        // Unchanged, it's not worth asking to save.
+                        a.s.editor.dirty = false;
                         a.s.settings.add_recent(&p);
                         a.s.settings.save();
                         a.s.stop();
@@ -1134,7 +1267,10 @@ impl App {
 
     /// Shows a folder in the file browser (none: the first added, or home).
     fn browser_go(&mut self, dir: Option<PathBuf>) {
-        let dir = dir.filter(|d| d.is_dir()).or_else(|| self.home_dir());
+        // A folder, or an archive (or a folder in one), gone into.
+        let dir = dir
+            .filter(|d| files::is_folder(d))
+            .or_else(|| self.home_dir());
         let Some(dir) = dir else { return };
         let ui = self.ui();
         let b = ui.global::<Browser>();
@@ -1181,7 +1317,9 @@ impl App {
                 let e = &self.entries[i];
                 FileItem {
                     name: ss(&e.name),
-                    kind: if e.dir {
+                    kind: if e.dir && files::is_archive(&e.path) {
+                        3
+                    } else if e.dir {
                         0
                     } else if e.kind == Kind::Import {
                         2
@@ -1443,7 +1581,10 @@ impl App {
                 let s = s.unwrap_or(self.s.editor.cursor.string);
                 self.s.editor.go(m, v, b, s);
             }
-            if !self.s.player.status().playing {
+            // The playing goes on from there (a plain click while it plays;
+            // selecting while it plays leaves it be).
+            let st = self.s.player.status();
+            if !(st.playing || st.counting_in) || !(shift || ctrl) {
                 self.s.seek_to_cursor();
             }
         }
@@ -1690,7 +1831,7 @@ impl App {
         let e = &self.s.editor;
         let st = &self.s.settings;
         let scale = self.tab_scale();
-        let view = st.page_view as u8
+        let view = st.pages as u8
             | (st.show_staff as u8) << 1
             | (st.show_tab as u8) << 2
             | ((st.page() == layout::Page::LETTER) as u8) << 3;
@@ -1707,7 +1848,7 @@ impl App {
             return;
         }
         self.laid = key;
-        let page = st.page_view.then(|| st.page());
+        let page = st.pages.then(|| st.page());
         // Pages are fitted to the view's width at 100%.
         let fit = page.map_or(1.0, |p| ((self.width - 24.0) / p.w).clamp(0.3, 1.0));
         let scale = scale * fit;
@@ -1745,7 +1886,7 @@ impl App {
         g.set_view_bottom(l.style.bottom * scale);
         g.set_left(l.style.left * scale);
         g.set_sp(l.style.sp * scale);
-        g.set_view_mode(if st.page_view { 0 } else { 1 });
+        g.set_view_mode(if st.pages { 1 } else { 0 });
         g.set_notation(match (st.show_staff, st.show_tab) {
             (true, true) => 0,
             (false, _) => 1,
@@ -1947,8 +2088,10 @@ impl App {
             (_, Some(t)) => format!("{}", t.round()),
             _ => String::new(),
         }));
-        g.set_repeat_open(head.repeat_open);
-        g.set_repeat_times(e.doc.measures[b].repeat_close as i32 + 1);
+        let (ra, rb) = e.repeat_range().unwrap_or((a, b));
+        g.set_repeat_open(e.doc.measures[ra].repeat_open);
+        g.set_repeat_times(e.doc.measures[rb].repeat_close as i32 + 1);
+        g.set_repeat_bars(e.repeat_range().map_or(0, |(x, y)| (y - x + 1) as i32));
         g.set_endings(ss((0..32)
             .filter(|k| head.endings & (1 << k) != 0)
             .map(|k| (k + 1).to_string())
@@ -2015,6 +2158,9 @@ impl App {
         g.set_strings(t.strings.len() as i32);
         g.set_volume(t.volume as f32 / 127.0);
         g.set_pan(t.pan as f32 / 127.0);
+        g.set_merge_names(strings_model(
+            e.merge_choices().into_iter().map(|(_, n)| n).collect(),
+        ));
     }
 
     fn sync_files(&mut self) {

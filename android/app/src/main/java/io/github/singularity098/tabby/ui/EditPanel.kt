@@ -64,7 +64,7 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
 
         Card("VIEW") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Choice(listOf("Page view", "Screen view"), p.viewMode, modifier = Modifier.weight(1f)) { model.act("view-mode", it) }
+                Choice(listOf("Screen view", "Page view"), p.viewMode, modifier = Modifier.weight(1f)) { model.act("view-mode", it) }
                 Choice(listOf("Staff and tab", "Tab only", "Staff only"), p.notation, modifier = Modifier.weight(1f)) { model.act("notation", it) }
                 // Dark pages (printing stays white).
                 IconButton(Icons.moonLine, active = p.darkPages, size = 38.dp, iconSize = 18.dp) { model.act("dark-pages", if (p.darkPages) 0 else 1) }

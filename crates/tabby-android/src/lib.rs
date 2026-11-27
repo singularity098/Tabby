@@ -139,7 +139,7 @@ pub struct Panel {
     pub audition: bool,
     pub theme: String,
     pub tab_scale: i32,
-    /// 0 pages, 1 screen.
+    /// 0 screen, 1 pages.
     pub view_mode: i32,
     /// 0 staff and tab, 1 tab only, 2 staff only.
     pub notation: i32,
@@ -347,7 +347,7 @@ impl Inner {
         let e = &self.s.editor;
         let st = &self.s.settings;
         let zoom = st.tab_scale.clamp(0.5, 2.5);
-        let view = st.page_view as u8
+        let view = st.pages as u8
             | (st.show_staff as u8) << 1
             | (st.show_tab as u8) << 2
             | ((st.page() == layout::Page::LETTER) as u8) << 3;
@@ -363,7 +363,7 @@ impl Inner {
             return;
         }
         self.laid = key;
-        let page = st.page_view.then(|| st.page());
+        let page = st.pages.then(|| st.page());
         // Pages are fitted to the width at 100%.
         let fit = page.map_or(1.0, |p| ((self.width - 16.0) / p.w).clamp(0.2, 1.0));
         self.scale = zoom * fit;
@@ -969,7 +969,10 @@ impl Engine {
                 let s = s.unwrap_or(g.s.editor.cursor.string);
                 g.s.editor.go(m, v, b, s);
             }
-            if !g.s.player.status().playing {
+            // The playing goes on from there (a plain tap while it plays;
+            // selecting while it plays leaves it be).
+            let st = g.s.player.status();
+            if !(st.playing || st.counting_in) || !select {
                 g.s.seek_to_cursor();
             }
         }
@@ -1090,7 +1093,8 @@ impl Engine {
         g.s.set_original(original);
         g.s.path = None;
         g.s.imported_from = Some(p);
-        g.s.editor.dirty = true;
+        // Unchanged, it's not worth asking to save.
+        g.s.editor.dirty = false;
         g.s.player.stop();
         g.s.refresh();
         Ok(())

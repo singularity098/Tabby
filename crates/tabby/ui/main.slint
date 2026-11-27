@@ -106,6 +106,7 @@ component TopBar inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.sidebar-right-line; weight: 1.6; active: Tracks.panel-open; tip: Tracks.panel-open ? "Hide the track panel" : "Show the track panel"; clicked => { Tracks.set-panel-open(!Tracks.panel-open); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.6; tip: "Settings"; clicked => { root.open-settings(); } }
         if !Theme.mobile: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.fullscreen ? Icons.fullscreen-exit-line : Icons.fullscreen-line; tip: root.fullscreen ? "Leave fullscreen (F11)" : "Fullscreen (F11)"; clicked => { root.toggle-fullscreen(); } }
         if !Theme.mobile && !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.minimize-line; tip: "Minimise"; clicked => { root.minimize(); } }
@@ -121,8 +122,11 @@ export component MainWindow inherits Window {
     background: Theme.bg;
     min-width: 900px / max(1, root.zoom);
     min-height: 560px / max(1, root.zoom);
-    preferred-width: 1400px;
-    preferred-height: 860px;
+    // As big as it was last time (else this).
+    in property <length> start-width: 1400px;
+    in property <length> start-height: 860px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
     default-font-size: Theme.font;
     default-font-family: "Jost";
     default-font-weight: Theme.light;
@@ -153,8 +157,9 @@ export component MainWindow inherits Window {
     property <bool> framed: root.docked && !root.window-maximized;
     property <length> edge-inset: root.framed ? 5px : 0;
     property <length> right-width: min(560px, root.width * 0.9);
-    property <length> browser-width: Browser.open ? 280px : 0;
-    property <length> side-width: 300px;
+    // The browser as wide as dragged, but leaving the tab room.
+    property <length> browser-width: Browser.open ? max(180px, min(Browser.width, root.width * 0.5)) : 0;
+    property <length> side-width: Tracks.panel-open ? 300px : 0;
     property <length> body-top: root.top-inset + root.track-height + root.tool-height + 4px;
     property <length> body-height: root.height - root.body-top - root.bottom-height - 10px;
 
@@ -204,14 +209,48 @@ export component MainWindow inherits Window {
         close => { Browser.set-open(false); tab.focus-tab(); }
     }
 
+    // The browser's right edge, dragged to make it wider (for long file
+    // names) or narrower.
+    if Browser.open: Rectangle {
+        x: 14px + root.browser-width - 10px;
+        y: root.body-top;
+        width: 10px;
+        height: root.body-height;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 3px;
+            height: min(64px, parent.height * 0.3);
+            border-radius: 1.5px;
+            background: edge.has-hover || edge.pressed ? Theme.paint : transparent;
+            animate background { duration: 120ms; }
+        }
+        edge := TouchArea {
+            mouse-cursor: ew-resize;
+            moved => {
+                if self.pressed {
+                    // Each move adds what's left of the pointer's travel
+                    // (the edge follows it), so it keeps up.
+                    Browser.width = max(180px, min(root.width * 0.5, root.browser-width + self.mouse-x - self.pressed-x));
+                }
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    Browser.set-width(Browser.width);
+                }
+            }
+            double-clicked => { Browser.width = 280px; Browser.set-width(280px); }
+        }
+    }
+
     tab := TabView {
         x: 14px + root.browser-width;
         y: root.body-top;
-        width: root.width - self.x - root.side-width - 24px;
+        width: root.width - self.x - root.side-width - (Tracks.panel-open ? 24px : 14px);
         height: root.body-height;
     }
 
-    SidePanel {
+    if Tracks.panel-open: SidePanel {
         x: root.width - root.side-width - 14px;
         y: root.body-top;
         width: root.side-width;

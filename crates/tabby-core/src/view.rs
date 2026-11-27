@@ -315,6 +315,10 @@ pub struct PanelView {
     pub tempo: String,
     pub repeat_open: bool,
     pub repeat_times: i32,
+    /// The bars a repeat set now goes round (0: the cursor's bar only).
+    pub repeat_bars: i32,
+    /// The tracks the cursor's can be merged with: (index, name).
+    pub merge_choices: Vec<(i32, String)>,
     pub endings: String,
     pub marker: String,
     pub key: i32,
@@ -354,7 +358,7 @@ pub struct PanelView {
     pub audition: bool,
     pub theme: String,
     pub tab_scale: i32,
-    /// 0 pages, 1 screen.
+    /// 0 screen, 1 pages.
     pub view_mode: i32,
     /// 0 staff and tab, 1 tab, 2 staff.
     pub notation: i32,
@@ -468,8 +472,14 @@ impl Session {
                 (_, Some(t)) => format!("{}", t.round()),
                 _ => String::new(),
             },
-            repeat_open: head.repeat_open,
-            repeat_times: e.doc.measures[b].repeat_close as i32 + 1,
+            repeat_open: e.doc.measures[e.repeat_range().map_or(a, |r| r.0)].repeat_open,
+            repeat_times: e.doc.measures[e.repeat_range().map_or(b, |r| r.1)].repeat_close as i32 + 1,
+            repeat_bars: e.repeat_range().map_or(0, |(x, y)| (y - x + 1) as i32),
+            merge_choices: e
+                .merge_choices()
+                .into_iter()
+                .map(|(i, n)| (i as i32, n))
+                .collect(),
             endings: (0..32)
                 .filter(|k| head.endings & (1 << k) != 0)
                 .map(|k| (k + 1).to_string())
@@ -537,7 +547,7 @@ impl Session {
             audition: self.settings.audition,
             theme: self.settings.theme.clone(),
             tab_scale: (self.settings.tab_scale * 100.0).round() as i32,
-            view_mode: if self.settings.page_view { 0 } else { 1 },
+            view_mode: if self.settings.pages { 1 } else { 0 },
             notation: match (self.settings.show_staff, self.settings.show_tab) {
                 (true, true) => 0,
                 (false, _) => 1,

@@ -9,7 +9,12 @@ pub const APP_ID: &str = "tabby";
 
 /// Picks the winit backend: through XWayland on a Wayland desktop, unless
 /// native Wayland is asked for (in Settings, or `TABBY_WAYLAND=1`).
-pub fn select_backend(native_wayland: bool) {
+pub fn select_backend(
+    native_wayland: bool,
+    place: Option<tabby_core::settings::WindowPlace>,
+    maximized: bool,
+) {
+    let _ = PLACE.set((place, maximized));
     let native_wayland = match std::env::var("TABBY_WAYLAND").as_deref() {
         Ok("1") | Ok("true") => true,
         Ok("0") | Ok("false") => false,
@@ -43,9 +48,15 @@ pub fn select_backend(native_wayland: bool) {
     }
 }
 
+/// Where the window was last time, and whether it was maximised: it opens
+/// that way.
+static PLACE: std::sync::OnceLock<(Option<tabby_core::settings::WindowPlace>, bool)> =
+    std::sync::OnceLock::new();
+
 fn window_attributes(
     a: slint::winit_030::winit::window::WindowAttributes,
 ) -> slint::winit_030::winit::window::WindowAttributes {
+    let a = placed(a);
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     {
         use slint::winit_030::winit::platform::{wayland, x11};
@@ -71,6 +82,22 @@ fn window_attributes(
     a
 }
 
+/// The window put where it was last time (its size, its corner where the
+/// window system lets it say, and maximised or not).
+fn placed(
+    mut a: slint::winit_030::winit::window::WindowAttributes,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    use slint::winit_030::winit::dpi::PhysicalPosition;
+    let Some(&(place, maximized)) = PLACE.get() else {
+        return a;
+    };
+    // (Its size is the window's preferred size: see `App::start`.)
+    if let Some((Some(x), Some(y))) = place.map(|p| (p.x, p.y)) {
+        a = a.with_position(PhysicalPosition::new(x, y));
+    }
+    a.with_maximized(maximized)
+}
+
 /// On Wayland a window has no icon of its own: the compositor shows the one
 /// of the desktop entry matching its app id. When no `tabby.desktop` is
 /// installed (an AppImage, or `cargo run`), one is written to the user's
@@ -92,7 +119,16 @@ fn install_desktop_entry() {
                 .map(PathBuf::from),
         )
         .any(|d| d.join("applications/tabby.desktop").is_file());
+    let icon_dir = data_home.join("icons/hicolor/scalable/apps");
+    let icon = include_bytes!("../../../assets/tabby-icon.svg");
     if installed {
+        // One written before keeps up with the icon.
+        let ours = icon_dir.join("tabby.svg");
+        if data_home.join("applications/tabby.desktop").is_file()
+            && std::fs::read(&ours).is_ok_and(|old| old != icon)
+        {
+            let _ = std::fs::write(&ours, icon);
+        }
         return;
     }
     // An AppImage is run through $APPIMAGE; the binary itself would be gone
@@ -101,16 +137,12 @@ fn install_desktop_entry() {
         .map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok());
     let Some(exe) = exe else { return };
-    let icon_dir = data_home.join("icons/hicolor/scalable/apps");
     let apps = data_home.join("applications");
     let entry = include_str!("../../../packaging/linux/tabby.desktop")
         .replace("Exec=tabby %f", &format!("Exec=\"{}\" %f", exe.display()));
     let result = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(&icon_dir)?;
-        std::fs::write(
-            icon_dir.join("tabby.svg"),
-            include_bytes!("../../../assets/tabby-icon.svg"),
-        )?;
+        std::fs::write(icon_dir.join("tabby.svg"), icon)?;
         std::fs::create_dir_all(&apps)?;
         std::fs::write(apps.join("tabby.desktop"), entry)
     })();

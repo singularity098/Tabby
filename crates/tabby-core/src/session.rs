@@ -77,10 +77,13 @@ impl Session {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             (None, Some(p)) => {
-                let how = if files::kind(p) == Kind::Import {
-                    "imported"
-                } else {
-                    "read only: save as GP5"
+                let zip = files::in_archive(p).and_then(|(a, _)| {
+                    a.file_name().map(|n| n.to_string_lossy().into_owned())
+                });
+                let how = match (files::kind(p), zip) {
+                    (Kind::Import, _) => "imported".to_string(),
+                    (_, Some(z)) => format!("in {z}: save as to keep changes"),
+                    _ => "read only: save as GP5".to_string(),
                 };
                 format!(
                     "{} ({how})",
@@ -131,8 +134,9 @@ impl Session {
         self.set_original(original);
         self.path = None;
         self.imported_from = Some(path.to_path_buf());
-        // Never saved: changes are worth keeping.
-        self.editor.dirty = true;
+        // Nothing to lose until it is edited: opening another file
+        // doesn't ask to save it (the game's music is still there).
+        self.editor.dirty = false;
         self.after_load(path);
         Ok(())
     }
