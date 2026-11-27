@@ -54,7 +54,8 @@ private fun matches(name: String, query: String): Boolean =
  * The file browser, as on the desktop and in Chippy: the folders set in
  * Settings (one tap apart), the folder shown with its path, a filter, a
  * search through every folder below it, and what's there that Tabby reads.
- * A tab file opens; a MIDI file or chiptune is imported.
+ * A tab file opens; a MIDI file or chiptune is imported; an archive (zip,
+ * 7z, RAR) is gone into like a folder.
  */
 @Composable
 fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifier = Modifier) {
@@ -156,14 +157,14 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
         SearchBox(search, "Search below this folder", Icons.searchLine) { search = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
-                items(shown, key = { it.path }) { e -> FileRow(e) { open(e, host) { path = it } } }
+                items(shown, key = { it.path }) { e -> FileRow(e) { open(e, model, host) { path = it } } }
             }
             if (shown.isEmpty()) {
                 Text(
                     when {
                         results != null -> if (searching) "Searching…" else "Nothing found below this folder"
                         filter.isNotBlank() -> "Nothing matches “$filter”"
-                        else -> "No tab files, MIDI files or chiptunes here"
+                        else -> "No tab files, MIDI files, chiptunes or archives here"
                     },
                     color = TextFaint,
                     fontSize = 13.sp,
@@ -181,8 +182,10 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
     }
 }
 
-private fun open(e: FileEntry, host: Host, go: (String) -> Unit) {
-    if (e.kind.toInt() == 0) go(e.path) else host.openPath(e.path)
+private fun open(e: FileEntry, model: Model, host: Host, go: (String) -> Unit) {
+    val kind = e.kind.toInt()
+    // A folder, or an archive gone into as one.
+    if (kind == 0 || kind == 3) go(e.path) else model.guard { host.openPath(e.path) }
 }
 
 @Composable
@@ -237,12 +240,13 @@ private fun FileRow(e: FileEntry, onClick: () -> Unit) {
         SvgIcon(
             line = when (kind) {
                 0 -> Icons.folderLine
+                3 -> Icons.archiveLine
                 1 -> Icons.guitarLine
                 else -> Icons.chipLine
             },
             solid = if (kind == 2) Icons.chipSolid else "",
             tint = when (kind) {
-                0 -> look.paintA
+                0, 3 -> look.paintA
                 1 -> look.paintB
                 else -> look.paintC
             },

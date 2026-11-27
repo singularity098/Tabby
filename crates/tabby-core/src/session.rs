@@ -77,9 +77,8 @@ impl Session {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             (None, Some(p)) => {
-                let zip = files::in_archive(p).and_then(|(a, _)| {
-                    a.file_name().map(|n| n.to_string_lossy().into_owned())
-                });
+                let zip = files::in_archive(p)
+                    .and_then(|(a, _)| a.file_name().map(|n| n.to_string_lossy().into_owned()));
                 let how = match (files::kind(p), zip) {
                     (Kind::Import, _) => "imported".to_string(),
                     (_, Some(z)) => format!("in {z}: save as to keep changes"),

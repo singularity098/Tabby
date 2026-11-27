@@ -353,8 +353,8 @@ fn list_archive(archive: &Path, inside: &str) -> Result<Vec<Entry>> {
     #[cfg(feature = "import")]
     {
         use chippy_core::archive;
-        let all = archive::list(archive)
-            .map_err(|e| anyhow!("can't read {}: {e}", archive.display()))?;
+        let all =
+            archive::list(archive).map_err(|e| anyhow!("can't read {}: {e}", archive.display()))?;
         let mut out: Vec<Entry> = archive::children(&all, inside)
             .into_iter()
             .filter_map(|e| {
@@ -385,7 +385,10 @@ fn list_archive(archive: &Path, inside: &str) -> Result<Vec<Entry>> {
     #[cfg(not(feature = "import"))]
     {
         let _ = inside;
-        Err(anyhow!("this build of Tabby can't read {}", archive.display()))
+        Err(anyhow!(
+            "this build of Tabby can't read {}",
+            archive.display()
+        ))
     }
 }
 
@@ -410,7 +413,8 @@ pub fn materialize(p: &Path) -> Result<PathBuf> {
 fn extract(archive: &Path, inside: &str) -> Result<PathBuf> {
     use chippy_core::archive;
     use std::hash::{Hash, Hasher};
-    let all = archive::list(archive).map_err(|e| anyhow!("can't read {}: {e}", archive.display()))?;
+    let all =
+        archive::list(archive).map_err(|e| anyhow!("can't read {}: {e}", archive.display()))?;
     let me = all
         .iter()
         .find(|e| !e.is_dir && e.path == inside)
@@ -444,14 +448,18 @@ fn extract(archive: &Path, inside: &str) -> Result<PathBuf> {
         }
         let data = archive::read(archive, &e.path)
             .map_err(|err| anyhow!("can't read {} in {}: {err}", e.path, archive.display()))?;
-        std::fs::write(&out, &data[..]).map_err(|err| anyhow!("can't write {}: {err}", out.display()))?;
+        std::fs::write(&out, &data[..])
+            .map_err(|err| anyhow!("can't write {}: {err}", out.display()))?;
     }
     Ok(dir.join(archive::name_of(inside)))
 }
 
 #[cfg(not(feature = "import"))]
 fn extract(archive: &Path, _inside: &str) -> Result<PathBuf> {
-    Err(anyhow!("this build of Tabby can't read {}", archive.display()))
+    Err(anyhow!(
+        "this build of Tabby can't read {}",
+        archive.display()
+    ))
 }
 
 /// Whether `name` holds every word of `query` (case aside).

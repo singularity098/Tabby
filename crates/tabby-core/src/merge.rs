@@ -46,9 +46,11 @@ fn notes_of(doc: &Document, i: usize) -> Vec<Note> {
                     let dur = len as f64 * k;
                     if n.tie {
                         // Holds on the same note just before it.
-                        if let Some(prev) = out.iter_mut().rev().find(|p| {
-                            p.key == key && (p.start_ms + p.dur_ms - start).abs() < 1.0
-                        }) {
+                        if let Some(prev) = out
+                            .iter_mut()
+                            .rev()
+                            .find(|p| p.key == key && (p.start_ms + p.dur_ms - start).abs() < 1.0)
+                        {
                             prev.dur_ms += dur;
                             continue;
                         }
@@ -133,15 +135,14 @@ pub fn merged_track(doc: &Document, sources: &[usize]) -> Result<Track> {
         .tracks
         .get(first)
         .ok_or_else(|| anyhow!("no such track"))?;
-    if sources.len() < 2 || sources.iter().any(|&s| !can_merge(doc, first, s) && s != first) {
+    if sources.len() < 2
+        || sources
+            .iter()
+            .any(|&s| !can_merge(doc, first, s) && s != first)
+    {
         return Err(anyhow!("drums merge only with drums"));
     }
-    let notes = merge_notes(
-        sources
-            .iter()
-            .flat_map(|&s| notes_of(doc, s))
-            .collect(),
-    );
+    let notes = merge_notes(sources.iter().flat_map(|&s| notes_of(doc, s)).collect());
     if notes.is_empty() {
         return Err(anyhow!("those tracks have no notes to merge"));
     }

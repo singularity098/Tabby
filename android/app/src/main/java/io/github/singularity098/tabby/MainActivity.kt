@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity(), Host {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.data?.let { open(it, import = false) }
+        intent.data?.let { uri -> model.guard { open(uri, import = false) } }
     }
 
     override fun onStop() {
@@ -114,8 +114,8 @@ class MainActivity : ComponentActivity(), Host {
 
     // ------------------------------------------------------------- Host
 
-    override fun openFile() = openDoc.launch(arrayOf("*/*"))
-    override fun importFile() = importDoc.launch(arrayOf("*/*"))
+    override fun openFile() = model.guard { openDoc.launch(arrayOf("*/*")) }
+    override fun importFile() = model.guard { importDoc.launch(arrayOf("*/*")) }
     override fun chooseSoundfont() = soundfontDoc.launch(arrayOf("*/*"))
     override fun chooseLibraryFolder() = libraryTree.launch(Folders.documentUriFor(storageRoot()))
     override fun storageRoot(): String = Environment.getExternalStorageDirectory().absolutePath
@@ -166,6 +166,11 @@ class MainActivity : ComponentActivity(), Host {
                 model.busy = false
                 if (error != null) {
                     model.toast = why(error) ?: "Couldn't open $name"
+                } else if (engine.inArchive(path)) {
+                    // Read from a copy: there's no writing back into an archive.
+                    document = null
+                    documentName = null
+                    model.toast = "Opened from an archive: Save as to keep changes"
                 } else if (engine.kindOf(name).toInt() == 0) {
                     // Saved back to the file itself.
                     document = Uri.fromFile(file)

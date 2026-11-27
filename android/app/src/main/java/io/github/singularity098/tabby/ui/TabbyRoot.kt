@@ -6,6 +6,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,11 +102,22 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
     Box(Modifier.fillMaxSize().background(TabbyBackground).safeDrawingPadding()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
+            val p = model.panel
             Column(Modifier.fillMaxSize()) {
-                TopBar(model, host, onSettings = { settings = true }, onSaveAs = { saveAs = true }, onPanel = { panelOpen = !panelOpen }, showPanelButton = !wide, onFiles = { browserOpen = !browserOpen; if (browserOpen) panelOpen = false })
+                TopBar(
+                    model,
+                    host,
+                    onSettings = { settings = true },
+                    onSaveAs = { saveAs = true },
+                    // Beside the tab on a tablet (shown or hidden, and kept
+                    // so), sliding over it on a phone.
+                    onPanel = { if (wide) model.act("side-open", if (p.sideOpen) 0 else 1) else panelOpen = !panelOpen },
+                    panelShown = if (wide) p.sideOpen else panelOpen,
+                    onFiles = { browserOpen = !browserOpen; if (browserOpen) panelOpen = false },
+                )
                 TrackBar(model)
                 Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
-                    if (wide) {
+                    if (wide && p.sideOpen) {
                         EditPanel(model, onSongDetails = { details = true }, modifier = Modifier.width(330.dp).fillMaxHeight())
                         Spacer(Modifier.width(10.dp))
                     }
@@ -138,21 +153,42 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                     }
                 }
             }
-            // The file browser, sliding in from the left over everything.
+            // The file browser, sliding in from the left over everything,
+            // as wide as its edge is dragged (for long names), and kept so.
+            val density = LocalDensity.current
+            var browserWidth by remember { mutableStateOf(p.browserWidth.coerceAtLeast(300f)) }
+            val widest = maxWidth.value * 0.97f
             AnimatedVisibility(
                 visible = browserOpen,
                 enter = slideInHorizontally { -it },
                 exit = slideOutHorizontally { -it },
                 modifier = Modifier.padding(top = 50.dp, bottom = 92.dp),
             ) {
-                Box(
-                    Modifier
-                        .width(minOf(maxWidth * 0.92f, 380.dp))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
-                        .background(Popup),
-                ) {
-                    BrowserPanel(model, host, onClose = { browserOpen = false }, modifier = Modifier.fillMaxSize())
+                Row(Modifier.fillMaxHeight()) {
+                    Box(
+                        Modifier
+                            .width(browserWidth.coerceIn(240f, widest).dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                            .background(Popup),
+                    ) {
+                        BrowserPanel(model, host, onClose = { browserOpen = false }, modifier = Modifier.fillMaxSize())
+                    }
+                    Box(
+                        Modifier
+                            .width(18.dp)
+                            .fillMaxHeight()
+                            .draggable(
+                                orientation = Orientation.Horizontal,
+                                state = rememberDraggableState { d ->
+                                    browserWidth = (browserWidth.coerceIn(240f, widest) + d / density.density).coerceIn(240f, widest)
+                                },
+                                onDragStopped = { model.act("browser-width", browserWidth.toInt()) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.width(4.dp).height(56.dp).clip(RoundedCornerShape(2.dp)).background(look.paintB.copy(alpha = 0.7f)))
+                    }
                 }
             }
         }
@@ -174,6 +210,28 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
         }
     }
 
+    // Opening another song (or a new one) over changes: save them first?
+    model.pending?.let { action ->
+        AlertDialog(
+            onDismissRequest = { model.pending = null },
+            containerColor = Popup,
+            title = { Text("Save the changes?", color = look.text) },
+            text = { Text("${model.panel.title.removePrefix("• ")} has changes that aren't saved.", color = look.textDim) },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { model.pending = null }) { Text("Cancel", color = look.textDim) }
+                    TextButton(onClick = {
+                        model.pending = null
+                        action()
+                    }) { Text("Don't save", color = look.textDim) }
+                    TextButton(onClick = {
+                        model.pending = null
+                        host.save()
+                    }) { Text("Save", color = look.accent) }
+                }
+            },
+        )
+    }
     if (settings) SettingsDialog(model, host) { settings = false }
     if (details) DetailsDialog(model) { details = false }
     if (saveAs) {
@@ -183,7 +241,7 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
             title = { Text("Save as", color = look.text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((label, ext) in listOf("Guitar Pro 5" to "gp5", "MusicXML" to "musicxml", "Compressed MusicXML" to "mxl", "MIDI file" to "mid", "Text tab" to "txt")) {
+                    for ((label, ext) in listOf("Guitar Pro 5" to "gp5", "MusicXML" to "musicxml", "Compressed MusicXML" to "mxl", "MIDI file" to "mid", "Text tab" to "txt", "PDF (the pages, to print)" to "pdf")) {
                         ToolButton(label, modifier = Modifier.fillMaxWidth()) {
                             saveAs = false
                             host.saveAs(ext)
@@ -210,7 +268,7 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
 }
 
 @Composable
-private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: () -> Unit, onPanel: () -> Unit, showPanelButton: Boolean, onFiles: () -> Unit) {
+private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: () -> Unit, onPanel: () -> Unit, panelShown: Boolean, onFiles: () -> Unit) {
     val look = LocalLook.current
     val p = model.panel
     Row(
@@ -218,12 +276,13 @@ private fun TopBar(model: Model, host: Host, onSettings: () -> Unit, onSaveAs: (
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (showPanelButton) RoundButton("☰", size = 40.dp) { onPanel() }
+        IconButton(Icons.sidebarLine, active = panelShown, size = 40.dp, iconSize = 20.dp) { onPanel() }
+        SvgIcon(Icons.tabbyLine, Icons.tabbySolid, tint = look.paintB, size = 22.dp, weight = 1.5f, modifier = Modifier.padding(start = 6.dp))
         Text("Tabby", color = look.text, fontSize = 17.sp, fontWeight = FontWeight.Normal, modifier = Modifier.padding(horizontal = 6.dp))
         Text(p.title, color = TextFaint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             TopButton("Files") { onFiles() }
-            TopButton("New") { model.act("new") }
+            TopButton("New") { model.guard { model.act("new") } }
             TopButton("Open") { host.openFile() }
             TopButton("Import") { host.importFile() }
             TopButton("Save") { host.save() }

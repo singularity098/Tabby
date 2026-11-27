@@ -28,6 +28,11 @@ class Model(val engine: Engine) {
         private set
     /** Taps pick notes out (and drags draw a box round them). */
     var picking: Boolean by mutableStateOf(false)
+    /**
+     * What waits on the question of saving the changes first (opening
+     * another song, a new one): the dialog shows while it is set.
+     */
+    var pending: (() -> Unit)? by mutableStateOf(null)
     /** The file browser's folders (set in Settings). */
     var library: List<LibDirState> by mutableStateOf(engine.library())
         private set
@@ -51,6 +56,20 @@ class Model(val engine: Engine) {
 
     fun act(name: String, arg: Int = 0, text: String = "") {
         engine.act(name, arg, text)?.let { toast = it }
+        refresh()
+    }
+
+    /**
+     * Does `action` (which replaces the song), first asking about saving
+     * the changes if there are any, as the desktop does.
+     */
+    fun guard(action: () -> Unit) {
+        if (panel.dirty) pending = action else action()
+    }
+
+    /** Merges track `index` of the panel's merge list into the cursor's. */
+    fun mergeTrack(index: Int) {
+        toast = engine.mergeTrack(index.toUInt())
         refresh()
     }
 

@@ -166,9 +166,18 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
                 ToolButton("Swing", active = p.swing, modifier = Modifier.weight(1f)) { model.act("swing") }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("Repeat :|")
+                Label(if (p.repeatBars > 0) "Repeat" else "Repeat :|")
                 Stepper(if (p.repeatTimes <= 1) "none" else "x${p.repeatTimes}") { model.act("repeat-times", maxOf(1, p.repeatTimes + it)) }
             }
+            Text(
+                if (p.repeatBars > 0) {
+                    "The repeat goes round the ${if (p.repeatBars == 1) "selected bar" else "${p.repeatBars} selected bars"}."
+                } else {
+                    "Select bars (or pick notes across them) to repeat them all."
+                },
+                color = TextFaint,
+                fontSize = 12.sp,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("Ending")
                 Field(p.endings, "1 or 1, 2", Modifier.weight(1f)) { model.act("endings", 0, it) }
@@ -188,6 +197,9 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
                 ToolButton("Cut", modifier = Modifier.weight(1f)) { model.act("cut") }
                 ToolButton("Paste", enabled = p.hasClip, modifier = Modifier.weight(1f)) { model.act("paste") }
                 ToolButton("Unselect", enabled = p.hasSelection, modifier = Modifier.weight(1f)) { model.act("clear-selection") }
+            }
+            ButtonRow {
+                ToolButton("Select all", modifier = Modifier.weight(1f)) { model.act("select-all") }
             }
             Text("Long-press a bar to select up to it.", color = TextFaint, fontSize = 12.sp)
         }
@@ -228,6 +240,13 @@ fun EditPanel(model: Model, onSongDetails: () -> Unit, modifier: Modifier = Modi
                 ToolButton("Volume +", modifier = Modifier.weight(1f)) { model.act("volume", p.volume + 10) }
                 ToolButton("Pan ◀", modifier = Modifier.weight(1f)) { model.act("pan", p.pan - 16) }
                 ToolButton("Pan ▶", modifier = Modifier.weight(1f)) { model.act("pan", p.pan + 16) }
+            }
+            if (p.mergeNames.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Merge")
+                    Choice(p.mergeNames, -1, "with another track…", modifier = Modifier.weight(1f)) { model.mergeTrack(it) }
+                }
+                Text("Their notes together in this track, fingered afresh (as Chippy merges a tune's channels). Undo takes it apart.", color = TextFaint, fontSize = 12.sp)
             }
             ButtonRow {
                 ToolButton("Move left", modifier = Modifier.weight(1f)) { model.act("move-track", -1) }

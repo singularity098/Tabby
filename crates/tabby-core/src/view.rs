@@ -319,6 +319,9 @@ pub struct PanelView {
     pub repeat_bars: i32,
     /// The tracks the cursor's can be merged with: (index, name).
     pub merge_choices: Vec<(i32, String)>,
+    /// The file browser's width, and the edit panel shown.
+    pub browser_width: f32,
+    pub side_open: bool,
     pub endings: String,
     pub marker: String,
     pub key: i32,
@@ -473,13 +476,16 @@ impl Session {
                 _ => String::new(),
             },
             repeat_open: e.doc.measures[e.repeat_range().map_or(a, |r| r.0)].repeat_open,
-            repeat_times: e.doc.measures[e.repeat_range().map_or(b, |r| r.1)].repeat_close as i32 + 1,
+            repeat_times: e.doc.measures[e.repeat_range().map_or(b, |r| r.1)].repeat_close as i32
+                + 1,
             repeat_bars: e.repeat_range().map_or(0, |(x, y)| (y - x + 1) as i32),
             merge_choices: e
                 .merge_choices()
                 .into_iter()
                 .map(|(i, n)| (i as i32, n))
                 .collect(),
+            browser_width: self.settings.browser_width,
+            side_open: self.settings.side_open,
             endings: (0..32)
                 .filter(|k| head.endings & (1 << k) != 0)
                 .map(|k| (k + 1).to_string())

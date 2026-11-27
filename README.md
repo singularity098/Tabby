@@ -43,10 +43,14 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   staff (guitar on the treble clef an octave up, bass on the bass clef, drums
   on a percussion staff) with the bar's key signature, accidentals, beams,
   rests, dots, ties and tuplets, drawn from the same beats as the tab.
-* **Page view and printing**: the song on A4 or Letter pages with its title,
-  artist, writers and tuning on the first page and page numbers, as it
-  prints (Print opens the pages as a PDF; Save as can write the PDF), or a
-  screen view with rows as wide as the window (the title over it too).
+* **Merges tracks**, as Chippy merges a tune's channels: a melody shared
+  between two chip channels becomes one track, their notes together (a note
+  both play kept once), fingered afresh on the first track's instrument.
+  Undo takes it apart.
+* **Screen view and printing**: rows as wide as the window (the default,
+  the title over them too), or the song on A4 or Letter pages with its
+  title, artist, writers and tuning on the first page and page numbers, as
+  it prints (Print opens the pages as a PDF; Save as can write the PDF).
   The pages are drawn dark by default (the moon button, or Settings,
   makes them white); they always print on white.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
@@ -66,10 +70,14 @@ dots, tuplet, voice, dynamics, the note's and the beat's effects, the bar's
 time signature, tempo, key, repeats, ending and marker: choices that exclude
 each other are lists, and the bar scrolls sideways with the wheel), the
 **file browser** down the left (add folders with **+**; double-click a tab
-file to open it, a MIDI file or chiptune to import it; the search looks
-through every folder below the one shown; the folders it switches
-between, their order and the one it starts in are set in Settings), the **track and
-song** down the right, the **tab** (or its pages) in between, and the
+file to open it, a MIDI file or chiptune to import it, and a zip, 7z, RAR
+or tar archive to look inside it as a folder; the search looks through
+every folder below the one shown, archives too; drag its right edge to
+make it wider for long names; the folders it switches between, their
+order and the one it starts in are set in Settings), the **track and
+song** down the right (hidden and shown again by the button beside the
+gear; its **Merge** list merges another track into this one), the **tab**
+(or its pages) in between, and the
 **transport** along the bottom (where the song is across the whole width,
 clicking it moving the cursor there too; then the practice speed on the
 left, clicking the speedometer for 100% again; the metronome, count-in,
@@ -78,14 +86,18 @@ the original music or SoundFont and the volume on the right). The
 settings (the SoundFont folder, the file browser's folders, the theme,
 dark pages, the paper, the tab's zoom, the window's zoom) slide in from
 the gear in the title bar. Ctrl+wheel
-over the tab zooms it (its pages fit the width at 100%).
+over the tab zooms it (its pages fit the width at 100%). The window opens
+where it was last time, as big as it was, maximised if it was.
 
 Click a beat and string to put the cursor there (Shift-click selects bars;
 Ctrl-click picks out notes, as does dragging a box round them, for Delete,
 Alt+Up/Down, Ctrl+Up/Down, the Fret and String buttons and the effects to
 work on them all; double-click plays from there). While playing, the
-cursor follows the music, and a new row that isn't wholly in view comes to
-the top. Typing works as in Guitar Pro:
+cursor follows the music, a click moves the playing there, and a new row
+that isn't wholly in view comes to the top. A repeat (the bar's **:|**
+list) goes round the bars selected, or the bars of the notes picked out,
+from the first to the last. A song imported, or only muted and soloed,
+doesn't ask to be saved until it is edited. Typing works as in Guitar Pro:
 
 | Keys | |
 | --- | --- |
@@ -102,16 +114,19 @@ the top. Typing works as in Guitar Pro:
 | Ctrl+N/O/I/S, Ctrl+Shift+S, Ctrl+P | new, open, import, save; save as; print |
 | F11, Ctrl+plus/minus/0, Ctrl+wheel | fullscreen; zoom everything; zoom the tab |
 
-On Android the panel has a fret keypad and arrows and the view (pages or
-screen; staff and tab, or either alone; dark or white pages), and sits
-beside the tab on a tablet (or in landscape on a large phone) and slides
-over it from the ☰ button on a phone. Tap the tab to move the cursor,
-long-press to select bars, double-tap to play from there; with **Pick
-notes** on, taps pick notes out and a drag draws a box round them. The
-**Files** button slides the file browser in (it asks for "All files
-access", as Chippy does; its folders are set in Settings), and the
-transport has the same seek bar, speed, centred play button, original
-music and follow as the desktop's.
+On Android the panel has a fret keypad and arrows and the view (screen or
+pages; staff and tab, or either alone; dark or white pages), and sits
+beside the tab on a tablet (or in landscape on a large phone; the sidebar
+button hides it) and slides over it from that button on a phone. Tap the
+tab to move the cursor (and the playing, while it plays), long-press to
+select bars, double-tap to play from there; with **Pick notes** on, taps
+pick notes out and a drag draws a box round them. The **Files** button
+slides the file browser in (it asks for "All files access", as Chippy
+does; its folders are set in Settings; it goes into archives too, and its
+edge drags wider), the track card merges tracks, Save as writes the pages
+as a PDF too, opening another song over changes asks about saving them
+first, and the transport has the same seek bar, speed, centred play
+button, original music and follow as the desktop's.
 
 **SoundFonts**: Tabby plays with the SF2 files in the folder chosen in
 Settings (on Linux it also looks where distributions install them, such as

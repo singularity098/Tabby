@@ -307,6 +307,16 @@ impl Session {
                 self.settings.theme = text.to_string();
                 self.settings.save();
             }
+            // The file browser's width (dp or pixels), and the edit or
+            // track panel shown.
+            "browser-width" => {
+                self.settings.browser_width = (arg as f32).clamp(180.0, 4000.0);
+                self.settings.save();
+            }
+            "side-open" => {
+                self.settings.side_open = arg != 0;
+                self.settings.save();
+            }
             "tab-scale" => {
                 self.settings.tab_scale = (arg as f32 / 100.0).clamp(0.5, 2.5);
                 self.settings.save();
@@ -370,15 +380,33 @@ mod tests {
         assert!(s.view().repeat_open);
         // And off again.
         s.act("repeat-times", 1, "");
-        assert!(s.editor.doc.measures.iter().all(|h| !h.repeat_open && h.repeat_close == 0));
+        assert!(s
+            .editor
+            .doc
+            .measures
+            .iter()
+            .all(|h| !h.repeat_open && h.repeat_close == 0));
         // Notes picked out across bars 1 to 4 count as those bars.
         s.act("clear-selection", 0, "");
         s.editor.picked = vec![
-            crate::NoteRef { measure: 0, voice: 0, beat: 0, string: 0 },
-            crate::NoteRef { measure: 3, voice: 0, beat: 0, string: 0 },
+            crate::NoteRef {
+                measure: 0,
+                voice: 0,
+                beat: 0,
+                string: 0,
+            },
+            crate::NoteRef {
+                measure: 3,
+                voice: 0,
+                beat: 0,
+                string: 0,
+            },
         ];
         for m in [0, 3] {
-            s.editor.cursor = crate::Cursor { measure: m, ..Default::default() };
+            s.editor.cursor = crate::Cursor {
+                measure: m,
+                ..Default::default()
+            };
             s.editor.digit(5);
         }
         assert_eq!(s.editor.repeat_range(), Some((0, 3)));

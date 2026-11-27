@@ -256,7 +256,10 @@ impl App {
                 x >= p.x && y >= p.y && x < p.x + s.width as i32 && y < p.y + s.height as i32
             });
             if !on_screen {
-                if let Some(m) = w.primary_monitor().or_else(|| w.available_monitors().next()) {
+                if let Some(m) = w
+                    .primary_monitor()
+                    .or_else(|| w.available_monitors().next())
+                {
                     let p = m.position();
                     w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(
                         p.x + 40,
@@ -972,8 +975,11 @@ impl App {
         ui.global::<Browser>()
             .set_open(self.s.settings.browser_open);
         let bw = self.s.settings.browser_width;
-        ui.global::<Browser>()
-            .set_width(if bw.is_finite() { bw.clamp(180.0, 4000.0) } else { 280.0 });
+        ui.global::<Browser>().set_width(if bw.is_finite() {
+            bw.clamp(180.0, 4000.0)
+        } else {
+            280.0
+        });
         ui.global::<Tracks>()
             .set_panel_open(self.s.settings.side_open);
         self.apply_zoom();

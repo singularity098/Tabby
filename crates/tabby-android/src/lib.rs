@@ -167,6 +167,14 @@ pub struct Panel {
     pub sound: i32,
     /// Pages drawn dark (white when false; never when printed).
     pub dark_pages: bool,
+    /// The bars a repeat set now goes round (0: the cursor's bar only).
+    pub repeat_bars: i32,
+    /// The tracks the cursor's can be merged with, by name (an index into
+    /// this list is what `merge_track` takes).
+    pub merge_names: Vec<String>,
+    /// The file browser's width (dp), and the edit panel shown.
+    pub browser_width: f32,
+    pub side_open: bool,
 }
 
 /// A note picked out, where it is drawn: its row, and its middle in the
@@ -179,7 +187,8 @@ pub struct PickDraw {
 }
 
 /// A file or folder in the file browser. `kind`: 0 folder, 1 tab file
-/// (opened), 2 MIDI file or chiptune (imported).
+/// (opened), 2 MIDI file or chiptune (imported), 3 archive (zip, 7z, RAR:
+/// gone into as a folder).
 #[derive(uniffi::Record)]
 pub struct FileEntry {
     pub name: String,
@@ -400,7 +409,9 @@ fn entry(e: &files::Entry, root: Option<&Path>) -> FileEntry {
     FileEntry {
         name: e.name.clone(),
         path: e.path.to_string_lossy().into_owned(),
-        kind: if e.dir {
+        kind: if e.dir && files::is_archive(&e.path) {
+            3
+        } else if e.dir {
             0
         } else if e.kind == Kind::Import {
             2
@@ -601,6 +612,10 @@ impl Engine {
             original_name: v.original_name,
             sound: v.sound,
             dark_pages: v.dark_pages,
+            repeat_bars: v.repeat_bars,
+            merge_names: v.merge_choices.iter().map(|(_, n)| n.clone()).collect(),
+            browser_width: v.browser_width,
+            side_open: v.side_open,
         }
     }
 
@@ -796,6 +811,29 @@ impl Engine {
         g.s.refresh();
         let ms = fraction.clamp(0.0, 1.0) as f64 * g.s.perf.end_ms;
         g.s.seek_ms(ms);
+    }
+
+    /// Merges the track `index` of the panel's `merge_names` into the
+    /// cursor's: what to say about it.
+    pub fn merge_track(&self, index: u32) -> String {
+        let mut g = self.lock();
+        let Some((other, name)) = g.s.editor.merge_choices().get(index as usize).cloned() else {
+            return "Choose another track to merge with".into();
+        };
+        match g.s.editor.merge_with(other) {
+            Ok(()) => {
+                g.s.update_audible();
+                g.s.refresh();
+                format!("Merged {name} into this track (undo takes it apart)")
+            }
+            Err(why) => why,
+        }
+    }
+
+    /// Whether a path is inside an archive (a zip...): opened from a copy,
+    /// never saved back there.
+    pub fn in_archive(&self, path: String) -> bool {
+        files::in_archive(Path::new(&path)).is_some()
     }
 
     /// Why the original music can't be played, if it can't.
@@ -1051,9 +1089,15 @@ impl Engine {
         g.s.editor.load(doc);
         g.s.set_original(original);
         // Saving goes through the app (a document, not a path): keep only
-        // the name, for the title.
-        g.s.path = p.file_name().map(PathBuf::from);
-        g.s.imported_from = None;
+        // the name, for the title. One in an archive keeps its place (to
+        // say so), and is saved somewhere else.
+        if files::in_archive(&p).is_some() {
+            g.s.path = None;
+            g.s.imported_from = Some(p.clone());
+        } else {
+            g.s.path = p.file_name().map(PathBuf::from);
+            g.s.imported_from = None;
+        }
         g.s.player.stop();
         g.s.refresh();
         Ok(())
@@ -1104,6 +1148,18 @@ impl Engine {
     /// original game music in a GP5 or MXL).
     pub fn document_bytes(&self, name: String) -> Result<Vec<u8>, TabbyError> {
         let g = self.lock();
+        // The pages, to print.
+        if tabby_core::tablature::doc::extension(&name) == "pdf" {
+            let (st, e) = (&g.s.settings, &g.s.editor);
+            let sheets = tabby_core::print::sheets(
+                &e.doc,
+                e.cursor.track,
+                st.page(),
+                st.show_staff,
+                st.show_tab || !st.show_staff,
+            );
+            return Ok(tabby_core::print::pdf(&sheets, &e.doc.info.title));
+        }
         files::to_bytes(&g.s.editor.doc, &name, g.s.original.as_ref()).map_err(fail)
     }
 
@@ -1276,5 +1332,19 @@ mod tests {
         assert_eq!(e.browser_home("/".into()), sub.to_string_lossy());
         e.act("dark-pages".into(), 0, String::new());
         assert!(!e.view().dark_pages);
+
+        // The pages as a PDF.
+        assert!(e
+            .document_bytes("x.pdf".into())
+            .unwrap()
+            .starts_with(b"%PDF"));
+        // Two tracks merged into one.
+        e.act("add-track".into(), 0, String::new());
+        e.act("digit".into(), 3, String::new());
+        assert_eq!(e.view().merge_names.len(), 1);
+        assert!(e.merge_track(0).starts_with("Merged"));
+        assert_eq!(e.view().tracks.len(), 1);
+        e.act("browser-width".into(), 420, String::new());
+        assert_eq!(e.view().browser_width, 420.0);
     }
 }
