@@ -1165,6 +1165,104 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// Adds a string above the highest (`high`) or below the lowest, a
+    /// fourth away; notes keep their strings.
+    pub fn add_string(&mut self, high: bool) {
+        let i = self.cursor.track;
+        if self.doc.tracks[i].drums || self.doc.tracks[i].strings.len() >= 10 {
+            return;
+        }
+        let old = self.doc.tracks[i].strings.clone();
+        self.edit(|e| {
+            let t = &mut e.doc.tracks[i];
+            if high {
+                t.strings.push(old.last().map_or(64, |&k| (k + 5).min(100)));
+            } else {
+                t.strings
+                    .insert(0, old.first().map_or(35, |&k| k.saturating_sub(5).max(10)));
+                for b in t
+                    .bars
+                    .iter_mut()
+                    .flat_map(|b| b.voices.iter_mut().flatten())
+                {
+                    for n in &mut b.notes {
+                        n.string += 1;
+                    }
+                }
+                e.cursor.string += 1;
+            }
+        });
+    }
+
+    /// Takes off the highest string (`high`) or the lowest, and its notes.
+    pub fn remove_string(&mut self, high: bool) {
+        let i = self.cursor.track;
+        if self.doc.tracks[i].drums || self.doc.tracks[i].strings.len() <= 1 {
+            return;
+        }
+        self.edit(|e| {
+            let t = &mut e.doc.tracks[i];
+            if high {
+                t.strings.pop();
+                let n = t.strings.len() as u8;
+                for b in t
+                    .bars
+                    .iter_mut()
+                    .flat_map(|b| b.voices.iter_mut().flatten())
+                {
+                    b.notes.retain(|x| x.string < n);
+                }
+            } else {
+                t.strings.remove(0);
+                for b in t
+                    .bars
+                    .iter_mut()
+                    .flat_map(|b| b.voices.iter_mut().flatten())
+                {
+                    b.notes.retain(|x| x.string > 0);
+                    for x in &mut b.notes {
+                        x.string -= 1;
+                    }
+                }
+                e.cursor.string = e.cursor.string.saturating_sub(1);
+            }
+        });
+    }
+
+    /// Tunes string `s` of the cursor's track `semitones` up or down (its
+    /// notes keep their frets).
+    pub fn tune_string(&mut self, s: usize, semitones: i32) {
+        let i = self.cursor.track;
+        let mut strings = self.doc.tracks[i].strings.clone();
+        if let Some(k) = strings.get_mut(s) {
+            *k = (*k as i32 + semitones).clamp(10, 100) as u8;
+            self.set_tuning(i, strings, false);
+        }
+    }
+
+    /// Sets a field of the song's details (no undo step).
+    pub fn set_info(&mut self, field: &str, value: &str) {
+        let i = &mut self.doc.info;
+        let slot = match field {
+            "title" => &mut i.title,
+            "subtitle" => &mut i.subtitle,
+            "artist" => &mut i.artist,
+            "album" => &mut i.album,
+            "music" => &mut i.music,
+            "words" => &mut i.words,
+            "tab-by" => &mut i.tab_by,
+            "copyright" => &mut i.copyright,
+            _ => return,
+        };
+        if slot != value {
+            *slot = value.to_string();
+            self.dirty = true;
+            self.generation += 1;
+        }
+    }
+}
+
 /// Keys of a chord placed on strings: each on its own string, as low on
 /// the neck as it goes.
 fn place_keys(keys: &[u8], strings: &[u8], frets: i32) -> Vec<Option<(u8, u8)>> {

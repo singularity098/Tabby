@@ -3,12 +3,15 @@
 //! and saving files, and the settings. The desktop app (Slint) and the
 //! Android app (Compose, through `tabby-android`) are built on it.
 
+pub mod actions;
 pub mod editor;
 pub mod files;
 pub mod layout;
+pub mod paint;
 pub mod player;
 pub mod session;
 pub mod settings;
+pub mod view;
 
 pub use editor::{Cursor, Editor, Effect};
 pub use session::Session;

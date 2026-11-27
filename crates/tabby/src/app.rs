@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tabby_core::files::{self, Kind, Tune};
 use tabby_core::layout::{self, Layout, Style};
 use tabby_core::settings::Settings;
-use tabby_core::tablature::doc::{self as tdoc, Duration, Track, DYNAMICS};
+use tabby_core::tablature::doc::{self as tdoc, Duration, DYNAMICS};
 use tabby_core::{Editor, Effect, Session, GM_PROGRAMS, TUNINGS};
 
 use crate::{
@@ -47,71 +47,12 @@ macro_rules! on {
     }};
 }
 
-/// The time signatures offered.
-const SIGNATURES: [(u8, u8); 15] = [
-    (2, 4),
-    (3, 4),
-    (4, 4),
-    (5, 4),
-    (6, 4),
-    (7, 4),
-    (2, 2),
-    (3, 2),
-    (3, 8),
-    (5, 8),
-    (6, 8),
-    (7, 8),
-    (9, 8),
-    (12, 8),
-    (1, 4),
-];
+use tabby_core::actions::SIGNATURES;
 
 const ZOOMS: [f32; 10] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0];
 const TAB_SIZES: [f32; 7] = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75];
 
-/// The effects in the panel: the note's, then the beat's, with short
-/// labels.
-const NOTE_EFFECTS: [(Effect, &str); 27] = [
-    (Effect::Hammer, "H/P"),
-    (Effect::Slide, "Slide"),
-    (Effect::ShiftSlide, "Shift sl."),
-    (Effect::Bend, "Bend"),
-    (Effect::BendHalf, "Bend ½"),
-    (Effect::BendRelease, "Bend rel."),
-    (Effect::PreBend, "Pre-bend"),
-    (Effect::Vibrato, "Vibrato"),
-    (Effect::Tie, "Tie"),
-    (Effect::PalmMute, "P.M."),
-    (Effect::LetRing, "Let ring"),
-    (Effect::Dead, "Dead ×"),
-    (Effect::Ghost, "Ghost ( )"),
-    (Effect::Accent, "Accent >"),
-    (Effect::HeavyAccent, "Heavy ^"),
-    (Effect::Staccato, "Staccato"),
-    (Effect::Harmonic, "Harm."),
-    (Effect::ArtificialHarmonic, "A.H."),
-    (Effect::PinchHarmonic, "P.H."),
-    (Effect::TappedHarmonic, "T.H."),
-    (Effect::Tremolo, "Trem. pick"),
-    (Effect::Trill, "Trill"),
-    (Effect::Grace, "Grace"),
-    (Effect::SlideInBelow, "Slide in ↗"),
-    (Effect::SlideInAbove, "Slide in ↘"),
-    (Effect::SlideOutDown, "Slide out ↘"),
-    (Effect::SlideOutUp, "Slide out ↗"),
-];
-
-const BEAT_EFFECTS: [(Effect, &str); 9] = [
-    (Effect::StrokeDown, "Strum ↓"),
-    (Effect::StrokeUp, "Strum ↑"),
-    (Effect::FadeIn, "Fade in"),
-    (Effect::PickDown, "Pick ⊓"),
-    (Effect::PickUp, "Pick V"),
-    (Effect::Dip, "W/bar dip"),
-    (Effect::Tap, "Tap"),
-    (Effect::Slap, "Slap"),
-    (Effect::Pop, "Pop"),
-];
+use tabby_core::view::{drum_name, track_detail, BEAT_EFFECTS, NOTE_EFFECTS};
 
 thread_local! {
     /// The app, for work finished on other threads.
@@ -324,14 +265,7 @@ impl App {
             .editor
             .set_repeat_close(n.clamp(0, 32) as u8));
         on!(app, e, on_set_endings, |a, t: SharedString| {
-            let mut bits = 0u32;
-            for p in t.split([',', ' ']).filter(|p| !p.is_empty()) {
-                if let Ok(n) = p.trim().trim_end_matches('.').parse::<u32>() {
-                    if (1..=32).contains(&n) {
-                        bits |= 1 << (n - 1);
-                    }
-                }
-            }
+            let bits = tabby_core::actions::parse_endings(&t);
             a.s.editor.with_measures(move |m| m.endings = bits);
         });
         on!(app, e, on_set_marker, |a, t: SharedString| a
@@ -363,16 +297,8 @@ impl App {
         });
         on!(app, t, on_add, |a, kind: i32| {
             let n = a.s.editor.doc.tracks.len() + 1;
-            let track = match kind {
-                1 => Track::bass(format!("Bass {n}")),
-                2 => Track::drums("Drums"),
-                3 => Track {
-                    strings: vec![35, 40, 45, 50, 55, 59, 64],
-                    ..Track::guitar(format!("7-string {n}"))
-                },
-                _ => Track::guitar(format!("Guitar {n}")),
-            };
-            a.s.editor.add_track(track);
+            a.s.editor
+                .add_track(tabby_core::actions::new_track(kind, n));
         });
         on!(app, t, on_remove, |a, i: i32| a
             .s
@@ -400,72 +326,23 @@ impl App {
                 a.s.editor.set_tuning(i, strings.to_vec(), keep);
             }
         });
-        on!(app, t, on_string_step, |a, s: i32, d: i32| {
-            let i = a.s.editor.cursor.track;
-            let mut strings = a.s.editor.doc.tracks[i].strings.clone();
-            if let Some(k) = strings.get_mut(s as usize) {
-                *k = (*k as i32 + d).clamp(10, 100) as u8;
-                a.s.editor.set_tuning(i, strings, false);
-            }
-        });
+        on!(app, t, on_string_step, |a, s: i32, d: i32| a
+            .s
+            .editor
+            .tune_string(s.max(0) as usize, d));
         on!(app, t, on_capo_step, |a, d: i32| {
             let i = a.s.editor.cursor.track;
             let c = (a.s.editor.doc.tracks[i].capo as i32 + d).clamp(0, 24) as u8;
             a.s.editor.with_track(i, |t| t.capo = c);
         });
-        on!(app, t, on_add_string, |a, high: bool| {
-            let i = a.s.editor.cursor.track;
-            let old = a.s.editor.doc.tracks[i].strings.clone();
-            let mut strings = old.clone();
-            if high {
-                strings.push(old.last().map_or(64, |&k| (k + 5).min(100)));
-                a.s.editor.set_tuning(i, strings, false);
-            } else {
-                // A string below: the others' notes move up one.
-                strings.insert(0, old.first().map_or(35, |&k| k.saturating_sub(5).max(10)));
-                a.s.editor.edit(|e| {
-                    let t = &mut e.doc.tracks[i];
-                    for b in t
-                        .bars
-                        .iter_mut()
-                        .flat_map(|b| b.voices.iter_mut().flatten())
-                    {
-                        for n in &mut b.notes {
-                            n.string += 1;
-                        }
-                    }
-                    t.strings = strings;
-                    e.cursor.string += 1;
-                });
-            }
-        });
-        on!(app, t, on_remove_string, |a, high: bool| {
-            let i = a.s.editor.cursor.track;
-            let mut strings = a.s.editor.doc.tracks[i].strings.clone();
-            if strings.len() <= 1 {
-                return;
-            }
-            if high {
-                strings.pop();
-                a.s.editor.set_tuning(i, strings, false);
-            } else {
-                strings.remove(0);
-                a.s.editor.edit(|e| {
-                    let t = &mut e.doc.tracks[i];
-                    for b in t
-                        .bars
-                        .iter_mut()
-                        .flat_map(|b| b.voices.iter_mut().flatten())
-                    {
-                        b.notes.retain(|n| n.string > 0);
-                        for n in &mut b.notes {
-                            n.string -= 1;
-                        }
-                    }
-                    t.strings = strings;
-                });
-            }
-        });
+        on!(app, t, on_add_string, |a, high: bool| a
+            .s
+            .editor
+            .add_string(high));
+        on!(app, t, on_remove_string, |a, high: bool| a
+            .s
+            .editor
+            .remove_string(high));
         on!(app, t, on_set_volume, |a, v: f32| {
             let i = a.s.editor.cursor.track;
             a.s.editor
@@ -551,24 +428,7 @@ impl App {
             app,
             f,
             on_set_info,
-            |a, field: SharedString, value: SharedString| {
-                let v = value.to_string();
-                let i = &mut a.s.editor.doc.info;
-                let slot = match field.as_str() {
-                    "title" => &mut i.title,
-                    "subtitle" => &mut i.subtitle,
-                    "artist" => &mut i.artist,
-                    "album" => &mut i.album,
-                    "music" => &mut i.music,
-                    "words" => &mut i.words,
-                    "tab-by" => &mut i.tab_by,
-                    _ => &mut i.copyright,
-                };
-                if *slot != v {
-                    *slot = v;
-                    a.s.editor.dirty = true;
-                }
-            }
+            |a, field: SharedString, value: SharedString| a.s.editor.set_info(&field, &value)
         );
 
         let pr = ui.global::<Prefs>();
@@ -765,27 +625,8 @@ impl App {
         }
         ui.global::<Edit>()
             .set_rows(ModelRc::from(self.rows.clone()));
-        ui.global::<Edit>().set_keys(strings_model(
-            (-7..=7)
-                .map(|k: i32| {
-                    const MAJ: [&str; 15] = [
-                        "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B",
-                        "F#", "C#",
-                    ];
-                    const MIN: [&str; 15] = [
-                        "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#",
-                        "D#", "A#",
-                    ];
-                    let i = (k + 7) as usize;
-                    let acc = match k {
-                        0 => "no sharps or flats".to_string(),
-                        k if k > 0 => format!("{k} sharp{}", if k > 1 { "s" } else { "" }),
-                        k => format!("{} flat{}", -k, if k < -1 { "s" } else { "" }),
-                    };
-                    format!("{} major / {} minor ({acc})", MAJ[i], MIN[i])
-                })
-                .collect(),
-        ));
+        ui.global::<Edit>()
+            .set_keys(strings_model(tabby_core::view::key_names()));
         let t = ui.global::<Tracks>();
         t.set_programs(strings_model(
             GM_PROGRAMS
@@ -1595,48 +1436,5 @@ impl App {
             self.sync_cursor();
             self.sync_panel();
         }
-    }
-}
-
-fn track_detail(t: &Track) -> String {
-    if t.drums {
-        return "Drum kit".into();
-    }
-    let program = GM_PROGRAMS.get(t.program as usize).copied().unwrap_or("");
-    let mut s = format!("{program} · {}", tabby_core::tuning_text(&t.strings));
-    if t.capo > 0 {
-        s.push_str(&format!(" · capo {}", t.capo));
-    }
-    s
-}
-
-/// General MIDI drum names.
-fn drum_name(key: u8) -> &'static str {
-    match key {
-        35 => "Acoustic bass drum",
-        36 => "Bass drum",
-        37 => "Side stick",
-        38 => "Snare",
-        39 => "Hand clap",
-        40 => "Electric snare",
-        41 => "Low floor tom",
-        42 => "Closed hi-hat",
-        43 => "High floor tom",
-        44 => "Pedal hi-hat",
-        45 => "Low tom",
-        46 => "Open hi-hat",
-        47 => "Low-mid tom",
-        48 => "Hi-mid tom",
-        49 => "Crash cymbal",
-        50 => "High tom",
-        51 => "Ride cymbal",
-        52 => "Chinese cymbal",
-        53 => "Ride bell",
-        54 => "Tambourine",
-        55 => "Splash cymbal",
-        56 => "Cowbell",
-        57 => "Crash cymbal 2",
-        59 => "Ride cymbal 2",
-        _ => "percussion",
     }
 }
