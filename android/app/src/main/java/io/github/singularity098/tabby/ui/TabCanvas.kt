@@ -7,7 +7,9 @@ import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -231,15 +234,43 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxSize()
                 .pointerInput(offsetDp) {
-                    detectTapGestures(
-                        onPress = { pan.stop() },
-                        onTap = { o -> sheet(o).let { model.tap(it.x, it.y, false) } },
-                        onLongPress = { o -> sheet(o).let { model.tap(it.x, it.y, true) } },
-                        onDoubleTap = { o ->
-                            sheet(o).let { model.tap(it.x, it.y, false) }
-                            model.act("seek-cursor")
-                        },
-                    )
+                    // A tap acts the moment the finger lifts. (Listening for
+                    // double taps the usual way holds every tap back until
+                    // no second one can follow, a third of a second.) A
+                    // second tap soon after, nearby, is a double tap: it
+                    // seeks there as well.
+                    var lastUp = 0L
+                    var lastAt = Offset.Zero
+                    val slop = 48.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        pan.stop()
+                        var held = true
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation().also { held = false }
+                        }
+                        if (held) {
+                            // A long press: selects, and the rest of the touch is spent.
+                            sheet(down.position).let { model.tap(it.x, it.y, true) }
+                            lastUp = 0L
+                            do {
+                                val e = awaitPointerEvent()
+                                e.changes.forEach { it.consume() }
+                            } while (e.changes.any { it.pressed })
+                        } else if (up != null) {
+                            up.consume()
+                            sheet(up.position).let { model.tap(it.x, it.y, false) }
+                            val double = up.uptimeMillis - lastUp <= viewConfiguration.doubleTapTimeoutMillis &&
+                                (up.position - lastAt).getDistance() <= slop
+                            if (double) {
+                                model.act("seek-cursor")
+                                lastUp = 0L
+                            } else {
+                                lastUp = up.uptimeMillis
+                                lastAt = up.position
+                            }
+                        }
+                    }
                 }
                 .pointerInput(model.picking, offsetDp) {
                     if (model.picking) {

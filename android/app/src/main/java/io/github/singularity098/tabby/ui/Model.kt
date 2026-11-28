@@ -49,6 +49,8 @@ class Model(val engine: Engine) {
     private var width = 0f
     private var lastCursor = Triple(-1, -1f, -1f)
     private var lastRow = -1
+    // What the tab handed over was made for (see Engine.tabStamp).
+    private var tabStamp: ULong? = null
 
     fun setWidth(w: Float) {
         if (w > 0 && kotlin.math.abs(w - width) > 0.5f) {
@@ -115,7 +117,15 @@ class Model(val engine: Engine) {
         panel = engine.view()
         // Following the playing moves only the cursor, which isn't part of
         // the tab drawn: it isn't laid out and handed over again each beat.
-        if (width > 0 && (!following || tab == null)) tab = engine.tab(width)
+        // Moving the cursor (a tap) leaves the tab drawn as it was: it is
+        // painted and handed over again only when it changed.
+        if (width > 0 && (!following || tab == null)) {
+            val stamp = engine.tabStamp(width)
+            if (stamp != tabStamp || tab == null) {
+                tab = engine.tab(width)
+                tabStamp = stamp
+            }
+        }
         val c = Triple(panel.cursorRow, panel.cursorX, panel.cursorY)
         val row = panel.cursorRow
         if ((c != lastCursor && !following) || row != lastRow) reveal++

@@ -344,6 +344,8 @@ struct Inner {
     layout: Layout,
     width: f32,
     laid: Laid,
+    /// Counts the layouts made, so the tab is handed over only when it changed.
+    layouts: u64,
     /// What the layout is drawn scaled by.
     scale: f32,
 }
@@ -372,6 +374,7 @@ impl Inner {
             return;
         }
         self.laid = key;
+        self.layouts += 1;
         let page = st.pages.then(|| st.page());
         // Pages are fitted to the width at 100%.
         let fit = page.map_or(1.0, |p| ((self.width - 16.0) / p.w).clamp(0.2, 1.0));
@@ -469,6 +472,7 @@ impl Engine {
                 layout: Layout::default(),
                 width: 400.0,
                 laid: (0, 0, 0, None, 0, 0),
+                layouts: 0,
                 scale: 1.0,
             }),
             search_gen: AtomicU64::new(0),
@@ -617,6 +621,20 @@ impl Engine {
             browser_width: v.browser_width,
             side_open: v.side_open,
         }
+    }
+
+    /// Changes whenever `tab(width)` would hand over something different
+    /// (a new layout, or other notes picked), so that a tap that only moves
+    /// the cursor doesn't paint and hand over the whole tab again.
+    pub fn tab_stamp(&self, width: f32) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut g = self.lock();
+        g.width = width.max(200.0);
+        g.relayout();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        g.layouts.hash(&mut h);
+        g.s.editor.picks().hash(&mut h);
+        h.finish()
     }
 
     /// The tab laid out across `width` (dp).
