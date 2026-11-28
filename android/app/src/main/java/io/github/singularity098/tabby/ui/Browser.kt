@@ -55,13 +55,25 @@ private fun matches(name: String, query: String): Boolean =
  * Settings (one tap apart), the folder shown with its path, a filter, a
  * search through every folder below it, and what's there that Tabby reads.
  * A tab file opens; a MIDI file or chiptune is imported; an archive (zip,
- * 7z, RAR) is gone into like a folder.
+ * 7z, RAR) is gone into like a folder, and so is a file holding several
+ * tunes (an NSF), listing them: a tap imports one, and another tap
+ * switches to another without asking (unless the song was changed).
  */
 @Composable
 fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     val engine = model.engine
-    if (!host.hasFileAccess()) {
+    var path by remember { mutableStateOf(model.browseTo ?: engine.browserStart(host.storageRoot())) }
+    // Sent into a file of tunes (opened): it is shown.
+    LaunchedEffect(model.browseTo) {
+        model.browseTo?.let {
+            path = it
+            model.browseTo = null
+        }
+    }
+    // (A document opened is copied into the app's own files, which it can
+    // read: a file of tunes opened that way is listed all the same.)
+    if (!host.hasFileAccess() && !path.startsWith(host.privateRoot() + "/")) {
         Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Header(onClose = onClose, onUp = null, onRefresh = null, onHome = null)
             Text(
@@ -74,7 +86,6 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
         }
         return
     }
-    var path by remember { mutableStateOf(engine.browserStart(host.storageRoot())) }
     var folder by remember { mutableStateOf<FolderList?>(null) }
     var serial by remember { mutableStateOf(0) }
     var filter by remember { mutableStateOf("") }
@@ -161,7 +172,10 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
         SearchBox(search, "Search below this folder", Icons.searchLine) { search = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
-                items(shown, key = { it.path }) { e -> FileRow(e) { open(e, model, host) { path = it } } }
+                items(shown, key = { "${it.path}#${it.sub}" }) { e ->
+                    val current = e.kind.toInt() == 4 && e.path == model.panel.imported && e.sub == model.panel.importedSub
+                    FileRow(e, current) { open(e, current, model, host) { path = it } }
+                }
             }
             if (shown.isEmpty()) {
                 Text(
@@ -186,10 +200,18 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
     }
 }
 
-private fun open(e: FileEntry, model: Model, host: Host, go: (String) -> Unit) {
-    val kind = e.kind.toInt()
-    // A folder, or an archive gone into as one.
-    if (kind == 0 || kind == 3) go(e.path) else model.guard { host.openPath(e.path) }
+private fun open(e: FileEntry, current: Boolean, model: Model, host: Host, go: (String) -> Unit) {
+    when (e.kind.toInt()) {
+        // A folder, or an archive gone into as one.
+        0, 3 -> go(e.path)
+        // One of a file's tunes: imported (unless it is the one open,
+        // unchanged). Unchanged, the song open isn't asked about.
+        4 -> if (model.panel.dirty || !current) model.guard { host.importTune(e.path, e.sub) }
+        // A MIDI file or chiptune: imported, or (holding several tunes)
+        // gone into; it asks about changes itself.
+        2 -> host.openPath(e.path)
+        else -> model.guard { host.openPath(e.path) }
+    }
 }
 
 @Composable
@@ -228,7 +250,7 @@ private fun SearchBox(value: String, placeholder: String, icon: String, onChange
 }
 
 @Composable
-private fun FileRow(e: FileEntry, onClick: () -> Unit) {
+private fun FileRow(e: FileEntry, current: Boolean, onClick: () -> Unit) {
     val look = LocalLook.current
     val kind = e.kind.toInt()
     Row(
@@ -236,6 +258,7 @@ private fun FileRow(e: FileEntry, onClick: () -> Unit) {
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(8.dp))
+            .then(if (current) Modifier.background(Color(0x1CFFFFFF)) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -246,9 +269,14 @@ private fun FileRow(e: FileEntry, onClick: () -> Unit) {
                 0 -> Icons.folderLine
                 3 -> Icons.archiveLine
                 1 -> Icons.guitarLine
+                4 -> Icons.noteLine
                 else -> Icons.chipLine
             },
-            solid = if (kind == 2) Icons.chipSolid else "",
+            solid = when (kind) {
+                2 -> Icons.chipSolid
+                4 -> Icons.noteSolid
+                else -> ""
+            },
             tint = when (kind) {
                 0, 3 -> look.paintA
                 1 -> look.paintB
@@ -257,7 +285,7 @@ private fun FileRow(e: FileEntry, onClick: () -> Unit) {
             size = 20.dp,
             weight = 1.6f,
         )
-        Text(e.name, color = look.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(e.name, color = if (current) look.paintA else look.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (e.detail.isNotEmpty()) {
             Text(e.detail, color = TextFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.6f, fill = false))
         }

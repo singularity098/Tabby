@@ -300,18 +300,6 @@ export component TabView inherits Rectangle {
                             font-weight: Theme.regular;
                         }
                     }
-                    // The time signature on the tab.
-                    if Edit.show-tab: Rectangle {
-                        for bar in row.bars: Text {
-                            visible: bar.sig != "";
-                            x: bar.x + (bar.repeat-open ? 14px : 4px) * root.k;
-                            y: Edit.above + 4px * root.k;
-                            text: bar.sig;
-                            color: root.ink;
-                            font-size: 15px * root.k;
-                            font-weight: Theme.regular;
-                        }
-                    }
 
                     Path {
                         width: parent.width;

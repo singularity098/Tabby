@@ -11,17 +11,18 @@ import { Theme, ThemeLook } from "theme.slint";
 import { IconButton, Tips } from "widgets.slint";
 import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
-import { TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir } from "types.slint";
-import { Edit, Tracks, Transport, Files, Prefs, Browser } from "state.slint";
+import { TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir, FretDot } from "types.slint";
+import { Edit, Tracks, Transport, Files, Prefs, Browser, Fret } from "state.slint";
+import { Fretboard } from "fretboard.slint";
 import { TabView } from "tabview.slint";
 import { SidePanel } from "panel.slint";
 import { ToolBar } from "toolbar.slint";
 import { BrowserPanel } from "browser.slint";
 import { TrackBar, TransportBar } from "bars.slint";
 import { SettingsPanel } from "settings.slint";
-import { TuneDialog, InfoDialog } from "dialogs.slint";
+import { InfoDialog } from "dialogs.slint";
 
-export { Theme, IconArt, Edit, Tracks, Transport, Files, Prefs, Browser, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir }
+export { Theme, IconArt, Edit, Tracks, Transport, Files, Prefs, Browser, Fret, FretDot, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir }
 
 component ResizeHandle inherits TouchArea {
     in property <string> direction;
@@ -162,6 +163,9 @@ export component MainWindow inherits Window {
     property <length> side-width: Tracks.panel-open ? 300px : 0;
     property <length> body-top: root.top-inset + root.track-height + root.tool-height + 4px;
     property <length> body-height: root.height - root.body-top - root.bottom-height - 10px;
+    // The fretboard over the tab, when shown: room for its strings.
+    property <bool> fret-shown: Fret.shown && Fret.available;
+    property <length> fret-height: root.fret-shown ? 44px + max(1, Fret.strings.length - 1) * 22px : 0;
 
     public function open-settings() { root.right-pos = 1; }
     public function close-settings() { root.right-pos = 0; tab.focus-tab(); }
@@ -243,11 +247,18 @@ export component MainWindow inherits Window {
         }
     }
 
-    tab := TabView {
+    if root.fret-shown: Fretboard {
         x: 14px + root.browser-width;
         y: root.body-top;
+        width: tab.width;
+        height: root.fret-height;
+    }
+
+    tab := TabView {
+        x: 14px + root.browser-width;
+        y: root.body-top + (root.fret-shown ? root.fret-height + 8px : 0);
         width: root.width - self.x - root.side-width - (Tracks.panel-open ? 24px : 14px);
-        height: root.body-height;
+        height: root.body-height - (root.fret-shown ? root.fret-height + 8px : 0);
     }
 
     if Tracks.panel-open: SidePanel {
@@ -322,10 +333,6 @@ export component MainWindow inherits Window {
         TouchArea { clicked => { root.toast = ""; } }
     }
 
-    if Files.tunes-shown: TuneDialog {
-        width: root.width;
-        height: root.height;
-    }
     if Files.info-shown: InfoDialog {
         width: root.width;
         height: root.height;

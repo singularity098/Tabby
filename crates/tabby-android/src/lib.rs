@@ -175,6 +175,32 @@ pub struct Panel {
     /// The file browser's width (dp), and the edit panel shown.
     pub browser_width: f32,
     pub side_open: bool,
+    /// The file the song was imported from (full path; "" none), and
+    /// which of its tunes (-1 the file's own), to mark it in the browser.
+    pub imported: String,
+    pub imported_sub: i64,
+}
+
+/// The fretboard (as Chippy has): the cursor's track on a guitar's neck,
+/// the notes of the bar playing, the ones sounding lit.
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct FretBoard {
+    /// String names, lowest first.
+    pub strings: Vec<String>,
+    /// How many frets to draw.
+    pub frets: u8,
+    pub dots: Vec<FretDotState>,
+}
+
+/// A note on the fretboard: sounding now, or (dimmed) elsewhere in the bar.
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct FretDotState {
+    /// 0 is the lowest string.
+    pub string: u8,
+    pub fret: u8,
+    /// "Bb".
+    pub name: String,
+    pub now: bool,
 }
 
 /// A note picked out, where it is drawn: its row, and its middle in the
@@ -188,12 +214,15 @@ pub struct PickDraw {
 
 /// A file or folder in the file browser. `kind`: 0 folder, 1 tab file
 /// (opened), 2 MIDI file or chiptune (imported), 3 archive (zip, 7z, RAR:
-/// gone into as a folder).
+/// gone into as a folder), 4 one of the tunes of a file holding several
+/// (`path` the file, `sub` which: imported with [`Engine::import_file`]).
 #[derive(uniffi::Record)]
 pub struct FileEntry {
     pub name: String,
     pub path: String,
     pub kind: u8,
+    /// Which tune (kind 4); -1 the file's own.
+    pub sub: i64,
     /// In search results: the folder it is in, below the one searched.
     pub detail: String,
 }
@@ -416,11 +445,14 @@ fn entry(e: &files::Entry, root: Option<&Path>) -> FileEntry {
             3
         } else if e.dir {
             0
+        } else if e.tune.is_some() {
+            4
         } else if e.kind == Kind::Import {
             2
         } else {
             1
         },
+        sub: e.tune.flatten().map_or(-1, i64::from),
         detail: match root {
             Some(r) => {
                 let parent = e.path.parent().unwrap_or(r);
@@ -620,7 +652,32 @@ impl Engine {
             merge_names: v.merge_choices.iter().map(|(_, n)| n.clone()).collect(),
             browser_width: v.browser_width,
             side_open: v.side_open,
+            imported: match (&g.s.path, &g.s.imported_from) {
+                (None, Some(p)) => p.to_string_lossy().into_owned(),
+                _ => String::new(),
+            },
+            imported_sub: g.s.imported_sub.map_or(-1, i64::from),
         }
+    }
+
+    /// The fretboard now: the bar playing (stopped, the cursor's bar),
+    /// in the cursor's track. None for a drum track.
+    pub fn fretboard(&self) -> Option<FretBoard> {
+        let g = self.lock();
+        g.s.fretboard().map(|b| FretBoard {
+            strings: b.strings,
+            frets: b.frets,
+            dots: b
+                .dots
+                .into_iter()
+                .map(|d| FretDotState {
+                    string: d.string,
+                    fret: d.fret,
+                    name: d.name,
+                    now: d.now,
+                })
+                .collect(),
+        })
     }
 
     /// Changes whenever `tab(width)` would hand over something different
@@ -869,7 +926,8 @@ impl Engine {
         let st = &g.s.settings;
         st.browser_dir
             .clone()
-            .filter(|d| d.is_dir())
+            // (A folder, or an archive or a file of tunes gone into.)
+            .filter(|d| files::is_folder(d))
             .or_else(|| st.browser_home.clone().filter(|d| d.is_dir()))
             .or_else(|| st.library.iter().find(|d| d.is_dir()).cloned())
             .unwrap_or_else(|| PathBuf::from(fallback))
@@ -896,16 +954,10 @@ impl Engine {
         let mut g = self.lock();
         g.s.settings.browser_dir = Some(dir.clone());
         let (entries, status) = match files::list_dir(&dir) {
-            Ok(v) => {
-                let dirs = v.iter().filter(|e| e.dir).count();
-                let n = v.len() - dirs;
-                let s = format!(
-                    "{dirs} folder{}, {n} file{}",
-                    if dirs == 1 { "" } else { "s" },
-                    if n == 1 { "" } else { "s" }
-                );
-                (v.iter().map(|e| entry(e, None)).collect(), s)
-            }
+            Ok(v) => (
+                v.iter().map(|e| entry(e, None)).collect(),
+                files::listing_status(&v),
+            ),
             Err(e) => (Vec::new(), e.to_string()),
         };
         let mut crumbs = Vec::new();
@@ -1116,6 +1168,7 @@ impl Engine {
             g.s.path = p.file_name().map(PathBuf::from);
             g.s.imported_from = None;
         }
+        g.s.imported_sub = None;
         g.s.player.stop();
         g.s.refresh();
         Ok(())
@@ -1127,36 +1180,27 @@ impl Engine {
         Ok(list
             .iter()
             .enumerate()
-            .map(|(i, t)| {
-                let len = t
-                    .length_ms
-                    .map(|ms| format!("  ({}:{:02})", ms / 60_000, ms / 1000 % 60))
-                    .unwrap_or_default();
-                format!("{}. {}{len}", i + 1, t.title)
-            })
+            .map(|(i, t)| files::tune_label(i, t))
             .collect())
     }
 
-    /// Imports tune `index` (as listed by [`Engine::tunes`]; -1 the file's
-    /// own) of a MIDI file or chiptune. Slow for chiptunes: call it off the
-    /// main thread.
-    pub fn import_file(&self, path: String, index: i32) -> Result<(), TabbyError> {
+    /// Imports tune `sub` (a [`FileEntry`]'s; -1 the file's own, or its
+    /// first) of a MIDI file or chiptune. Slow for chiptunes: call it off
+    /// the main thread.
+    pub fn import_file(&self, path: String, sub: i64) -> Result<(), TabbyError> {
         let p = PathBuf::from(&path);
-        let sub = if index >= 0 {
+        let sub = if sub >= 0 {
+            u32::try_from(sub).ok()
+        } else {
             files::tunes(&p)
                 .ok()
-                .and_then(|t| t.get(index as usize).and_then(|t| t.sub))
-        } else {
-            None
+                .and_then(|t| t.first().and_then(|t| t.sub))
         };
         let (doc, original) = files::import_with_original(&p, sub).map_err(fail)?;
         let mut g = self.lock();
-        g.s.editor.load(doc);
-        g.s.set_original(original);
-        g.s.path = None;
-        g.s.imported_from = Some(p);
         // Unchanged, it's not worth asking to save.
-        g.s.editor.dirty = false;
+        g.s.imported(doc, original, &p, sub);
+        g.s.editor.cursor = tabby_core::Cursor::default();
         g.s.player.stop();
         g.s.refresh();
         Ok(())
@@ -1367,6 +1411,8 @@ mod tests {
         assert_eq!(e.browser_home("/".into()), sub.to_string_lossy());
         e.act("dark-pages".into(), 0, String::new());
         assert!(!e.view().dark_pages);
+        // The fretboard: the cursor's track, its strings.
+        assert!(e.fretboard().is_some_and(|b| b.strings.len() == 6));
 
         // The pages as a PDF.
         assert!(e

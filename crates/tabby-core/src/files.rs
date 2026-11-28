@@ -296,11 +296,67 @@ pub struct Entry {
     pub name: String,
     pub dir: bool,
     pub kind: Kind,
+    /// One of the tunes of a file holding several (`path` the file),
+    /// listed when the browser goes into it: which.
+    pub tune: Option<Option<u32>>,
+}
+
+/// The tunes of a file holding several (an NSF, a VGM with a track list),
+/// which the browser goes into like a folder; None for any other file.
+pub fn tune_list(p: &Path) -> Option<Vec<Tune>> {
+    if kind(p) != Kind::Import || p.is_dir() {
+        return None;
+    }
+    let t = tunes(p).ok()?;
+    (t.len() > 1).then_some(t)
+}
+
+/// How a tune is listed: "3. Boss (1:42)".
+pub fn tune_label(i: usize, t: &Tune) -> String {
+    let len = t
+        .length_ms
+        .map(|ms| format!("  ({}:{:02})", ms / 60_000, ms / 1000 % 60))
+        .unwrap_or_default();
+    format!("{}. {}{len}", i + 1, t.title)
+}
+
+/// The line under a folder's listing: "2 folders, 5 files", or "12 tunes"
+/// for a file of tunes gone into.
+pub fn listing_status(entries: &[Entry]) -> String {
+    let n = entries.len();
+    if entries.iter().any(|e| e.tune.is_some()) {
+        return format!("{n} tune{}", if n == 1 { "" } else { "s" });
+    }
+    let dirs = entries.iter().filter(|e| e.dir).count();
+    let files = n - dirs;
+    format!(
+        "{dirs} folder{}, {files} file{}",
+        if dirs == 1 { "" } else { "s" },
+        if files == 1 { "" } else { "s" }
+    )
+}
+
+/// A file's tunes as the browser lists them.
+fn list_tunes(path: &Path, tunes: &[Tune]) -> Vec<Entry> {
+    tunes
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Entry {
+            path: path.to_path_buf(),
+            name: tune_label(i, t),
+            dir: false,
+            kind: Kind::Import,
+            tune: Some(t.sub),
+        })
+        .collect()
 }
 
 /// What's in a folder that Tabby can use: its folders, then the files it
 /// opens or imports, each by name (case aside). Hidden ones are left out.
 pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
+    if let Some(t) = tune_list(dir) {
+        return Ok(list_tunes(dir, &t));
+    }
     if let Some((archive, inside)) = in_archive(dir) {
         return list_archive(&archive, &inside);
     }
@@ -327,6 +383,7 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>> {
                 name,
                 dir: is_dir,
                 kind,
+                tune: None,
             })
         })
         .collect();
@@ -385,20 +442,21 @@ pub fn in_archive(p: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
-/// Whether the browser can show `p`: a folder, an archive, or a folder in
-/// an archive.
+/// Whether the browser can show `p`: a folder, an archive, a folder in
+/// an archive, or a file holding several tunes (listing them).
 pub fn is_folder(p: &Path) -> bool {
     if p.is_dir() {
         return true;
     }
-    match in_archive(p) {
+    let folder = match in_archive(p) {
         Some((_, inside)) if inside.is_empty() => true,
         #[cfg(feature = "import")]
         Some((archive, inside)) => chippy_core::archive::list(&archive)
             .map(|l| l.iter().any(|e| e.is_dir && e.path == inside))
             .unwrap_or(false),
         _ => false,
-    }
+    };
+    folder || tune_list(p).is_some()
 }
 
 /// What's in folder `inside` of an archive, as [`list_dir`] lists a
@@ -426,6 +484,7 @@ fn list_archive(archive: &Path, inside: &str) -> Result<Vec<Entry>> {
                     name,
                     dir: e.is_dir,
                     kind,
+                    tune: None,
                 })
             })
             .collect();

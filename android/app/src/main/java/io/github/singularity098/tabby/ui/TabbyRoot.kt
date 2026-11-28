@@ -57,8 +57,16 @@ interface Host {
     fun chooseSoundfontFolder()
     /** Takes the SoundFonts from the folder at `path`. */
     fun setSoundfontFolder(path: String)
-    /** Opens (a tab file) or imports (anything else) a file by its path. */
+    /**
+     * Opens (a tab file) or imports (anything else) a file by its path,
+     * asking first about the song's changes; a file holding several tunes
+     * is gone into in the file browser instead, to pick one.
+     */
     fun openPath(path: String)
+    /** Imports tune `sub` (a browser entry's) of the file at `path`. */
+    fun importTune(path: String, sub: Long)
+    /** The app's own files (copies of documents opened): readable without "All files access". */
+    fun privateRoot(): String
     /** Whether the file browser may read folders ("All files access"). */
     fun hasFileAccess(): Boolean
     fun askFileAccess()
@@ -75,7 +83,7 @@ interface Host {
  * the transport along the bottom.
  */
 @Composable
-fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> Unit) {
+fun TabbyRoot(model: Model, host: Host) {
     val look = LocalLook.current
     var settings by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
@@ -88,6 +96,13 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
             withFrameNanos { }
             model.onFrame()
             delay(30)
+        }
+    }
+    // A file of tunes opened: the browser opens in it, to pick one.
+    LaunchedEffect(model.browseTo) {
+        if (model.browseTo != null) {
+            browserOpen = true
+            settings = false
         }
     }
     LaunchedEffect(model.toast) {
@@ -117,6 +132,11 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                         onSong = { details = true },
                         modifier = Modifier.padding(horizontal = 10.dp),
                     )
+                    // The fretboard (hidden at first), over the tab.
+                    val board = model.board
+                    if (model.fretShown && board != null) {
+                        FretboardView(board, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
+                    }
                     Box(
                         Modifier
                             .weight(1f)
@@ -224,19 +244,6 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                 }
             },
             confirmButton = { TextButton(onClick = { saveAs = false }) { Text("Cancel", color = look.textDim) } },
-        )
-    }
-    if (tunes != null) {
-        AlertDialog(
-            onDismissRequest = { onTune(null) },
-            containerColor = Popup,
-            title = { Text("Import which tune?", color = look.text) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    tunes.forEachIndexed { i, t -> ToolButton(t, modifier = Modifier.fillMaxWidth()) { onTune(i) } }
-                }
-            },
-            confirmButton = { TextButton(onClick = { onTune(null) }) { Text("Cancel", color = look.textDim) } },
         )
     }
 }
@@ -369,6 +376,7 @@ private fun Transport(model: Model) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val speed: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(Icons.fretboardLine, Icons.fretboardSolid, active = model.fretShown, enabled = model.board != null, size = 40.dp) { model.fretShown = !model.fretShown }
                     IconButton(Icons.metronomeLine, active = p.metronome, size = 40.dp) { model.act("metronome") }
                     IconButton(Icons.speedLine, active = p.speedText != "100%", size = 38.dp, iconSize = 20.dp) { model.act("speed-reset") }
                     Choice(model.speeds, p.speed, p.speedText, modifier = Modifier.width(68.dp)) { model.act("speed", it) }

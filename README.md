@@ -19,7 +19,9 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   becomes a new song, each channel a track fingered on a guitar or bass, in
   bars worked out from the music. They are *imported*, never opened: there
   is no writing changes back into a game's music, so the result is saved as
-  tab. Files holding several tunes (an NSF) ask which one.
+  tab. A file holding several tunes (an NSF, a VGM with a track list) opens
+  like a folder in the file browser, listing them: pick one to import it,
+  and another to switch to it (without asking, unless the tab was changed).
 * **Plays the original game music**: a song imported from a chiptune or
   tracker module can be heard as the game plays it (through Chippy's
   emulators), the tab through the SoundFont, or both together, with the
@@ -60,7 +62,12 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 * **Practice**: play slower (down to a quarter of the speed, to learn a
   passage) or faster (to practise it at speed), at the music's own pitch;
   loop the selected bars; a metronome and a count-in; mute and solo tracks;
-  the cursor follows the playing.
+  the cursor follows the playing, onto the string of each beat's lowest
+  note.
+* **Fretboard**, as in Chippy: a guitar's neck over the tab (hidden at
+  first, each time Tabby starts) with the notes of the bar playing on it,
+  each named (`Bb`), the ones sounding lit and the rest of the bar's
+  dimmed; stopped, it shows the cursor's bar.
 
 ## Using it
 
@@ -82,7 +89,8 @@ gear; its **Merge** list merges another track into this one), the **tab**
 **transport** along the bottom (where the song is across the whole width,
 clicking it moving the cursor there too; then the practice speed on the
 left, clicking the speedometer for 100% again; the metronome, count-in,
-stop, previous bar, play, next bar, loop and follow in the middle; and
+stop, previous bar, play, next bar, loop, the fretboard and follow in the
+middle; and
 the original music or SoundFont and the volume on the right). The
 settings (the SoundFont folder, the file browser's folders, the theme,
 the view (screen or pages; staff and tab, or either alone), dark pages,
@@ -136,7 +144,9 @@ swiped away. The **Track…** button holds the track's
 sound, tuning and merging, Save as writes the pages as a PDF too, opening
 another song over changes asks about saving them first, and the transport
 has the same seek bar, speed, centred play button, original music and
-follow as the desktop's, with the metronome at the bottom left.
+follow as the desktop's, with the fretboard button and the metronome at the
+bottom left. A file holding several tunes opens in the file browser, listing
+them, as on the desktop.
 
 **SoundFonts**: Tabby plays with the SF2 files in the folder chosen in
 Settings (on Linux it also looks where distributions install them, such as

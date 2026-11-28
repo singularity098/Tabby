@@ -26,6 +26,8 @@ pub struct Session {
     /// The file it was imported from (a MIDI file or chiptune), shown in
     /// the title until saved as tab.
     pub imported_from: Option<PathBuf>,
+    /// Which of its tunes was imported (a file holding several).
+    pub imported_sub: Option<u32>,
     pub perf: Performance,
     /// The editor generation the performance was made for.
     perf_generation: u64,
@@ -54,6 +56,7 @@ impl Session {
             settings,
             path: None,
             imported_from: None,
+            imported_sub: None,
             perf: Performance::default(),
             perf_generation: 0,
             speed: 1.0,
@@ -118,6 +121,7 @@ impl Session {
                 } else {
                     None
                 };
+                self.imported_sub = None;
             }
             Kind::Import => return self.import(path, None),
             Kind::Unknown => return Err(anyhow!("Tabby can't open {}", path.display())),
@@ -129,15 +133,36 @@ impl Session {
     /// Imports tune `sub` of a MIDI file or chiptune as a new document.
     pub fn import(&mut self, path: &Path, sub: Option<u32>) -> Result<()> {
         let (d, original) = files::import_with_original(path, sub)?;
+        self.imported(d, original, path, sub);
+        self.after_load(path);
+        Ok(())
+    }
+
+    /// Takes a document imported (perhaps on another thread) from tune
+    /// `sub` of `path`.
+    pub fn imported(
+        &mut self,
+        d: Document,
+        original: Option<Original>,
+        path: &Path,
+        sub: Option<u32>,
+    ) {
         self.editor.load(d);
         self.set_original(original);
         self.path = None;
         self.imported_from = Some(path.to_path_buf());
+        self.imported_sub = sub;
         // Nothing to lose until it is edited: opening another file
-        // doesn't ask to save it (the game's music is still there).
+        // (or another of its tunes) doesn't ask to save it (the game's
+        // music is still there).
         self.editor.dirty = false;
-        self.after_load(path);
-        Ok(())
+    }
+
+    /// Whether the song is tune `sub` of `path`, as imported.
+    pub fn is_tune(&self, path: &Path, sub: Option<u32>) -> bool {
+        self.path.is_none()
+            && self.imported_from.as_deref() == Some(path)
+            && self.imported_sub == sub
     }
 
     fn after_load(&mut self, path: &Path) {
@@ -153,6 +178,7 @@ impl Session {
         self.set_original(None);
         self.path = None;
         self.imported_from = None;
+        self.imported_sub = None;
         self.player.stop();
         self.refresh();
     }
@@ -175,6 +201,7 @@ impl Session {
         if files::kind(&path) == Kind::Tab {
             self.path = Some(path.clone());
             self.imported_from = None;
+            self.imported_sub = None;
             self.editor.dirty = false;
             self.settings.add_recent(&path);
             self.settings.save();
@@ -368,10 +395,49 @@ impl Session {
                     self.editor.cursor.measure = m;
                     self.editor.cursor.voice = 0;
                     self.editor.cursor.beat = b;
+                    // On the string of the beat's lowest note (a rest
+                    // leaves it where it was).
+                    if let Some(s) = self.lowest_string(c.track, m, b) {
+                        self.editor.cursor.string = s;
+                    }
                 }
             }
         }
         (st.pos_ms, beat)
+    }
+
+    /// The string of the lowest-sounding note of a beat (in voice 0).
+    fn lowest_string(&self, track: usize, measure: usize, beat: usize) -> Option<u8> {
+        let t = self.editor.doc.tracks.get(track)?;
+        let b = t.bars.get(measure)?.voices.first()?.get(beat)?;
+        b.notes
+            .iter()
+            .min_by_key(|n| (t.key_of(n), n.string))
+            .map(|n| n.string)
+    }
+
+    /// The cursor's track on the fretboard: the bar playing (or, stopped,
+    /// the cursor's bar, its beat lit).
+    pub fn fretboard(&self) -> Option<crate::fretboard::Board> {
+        let st = self.player.status();
+        let c = self.editor.cursor;
+        let ms = if st.playing || st.counting_in {
+            st.pos_ms
+        } else {
+            self.perf
+                .beats
+                .iter()
+                .find(|b| {
+                    b.track == c.track
+                        && b.measure == c.measure
+                        && b.voice == c.voice
+                        && b.beat == c.beat
+                })
+                .map(|b| b.start_ms)
+                .or_else(|| self.perf.measure_start(c.measure, st.pos_ms))
+                .unwrap_or(st.pos_ms)
+        };
+        crate::fretboard::board(&self.editor.doc, &self.perf, c.track, ms)
     }
 
     /// Plays the note under the cursor (after typing it).

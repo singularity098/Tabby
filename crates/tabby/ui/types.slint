@@ -133,7 +133,8 @@ export struct FxGroupItem {
 export struct FileItem {
     name: string,
     // 0 folder, 1 tab file (opened), 2 MIDI file or chiptune (imported),
-    // 3 archive (zip, 7z, RAR: gone into as a folder).
+    // 3 archive (zip, 7z, RAR: gone into as a folder), 4 one of the tunes
+    // of a file holding several (imported).
     kind: int,
     current: bool,
     // In search results: the folder it is in (below the one searched).
@@ -153,4 +154,14 @@ export struct LibDir {
     current: bool,
     // Where the file browser starts.
     home: bool,
+}
+
+// A note on the fretboard: sounding now, or (dimmed) elsewhere in the bar.
+export struct FretDot {
+    // 0 is the lowest string.
+    string: int,
+    fret: int,
+    // "Bb".
+    name: string,
+    now: bool,
 }
