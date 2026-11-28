@@ -255,9 +255,15 @@ mod tests {
     #[test]
     fn home_is_a_tilde() {
         let h = Path::new("/home/me");
-        assert_eq!(tilde_from(Path::new("/home/me/Tabs/a.gp5"), Some(h)), format!("~{}Tabs/a.gp5", std::path::MAIN_SEPARATOR));
+        assert_eq!(
+            tilde_from(Path::new("/home/me/Tabs/a.gp5"), Some(h)),
+            format!("~{}Tabs/a.gp5", std::path::MAIN_SEPARATOR)
+        );
         assert_eq!(tilde_from(Path::new("/home/me"), Some(h)), "~");
-        assert_eq!(tilde_from(Path::new("/home/meow/x"), Some(h)), "/home/meow/x");
+        assert_eq!(
+            tilde_from(Path::new("/home/meow/x"), Some(h)),
+            "/home/meow/x"
+        );
         assert_eq!(tilde_from(Path::new("/srv/x"), None), "/srv/x");
     }
 

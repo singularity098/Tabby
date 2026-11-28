@@ -1014,11 +1014,7 @@ impl App {
     }
 
     fn start_dir(&self) -> Option<PathBuf> {
-        self.s
-            .settings
-            .last_dir
-            .clone()
-            .or_else(files::home)
+        self.s.settings.last_dir.clone().or_else(files::home)
     }
 
     fn open_dialog(&mut self, import: bool) {
