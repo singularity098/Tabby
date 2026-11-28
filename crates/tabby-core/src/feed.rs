@@ -405,9 +405,10 @@ mod tests {
             assert!((got - want).abs() < want * 0.03, "{speed}: {got} vs {want}");
             // Still a tone, not clicks: no jumps bigger than a sine's.
             let mid = &out[20_000..out.len() - 20_000];
-            let jump = mid
-                .chunks_exact(2)
-                .zip(mid.chunks_exact(2).skip(1))
+            let frames = mid.as_chunks::<2>().0;
+            let jump = frames
+                .iter()
+                .zip(frames.iter().skip(1))
                 .map(|(a, b)| (a[0] - b[0]).abs())
                 .fold(0.0, f32::max);
             assert!(jump < 0.12, "{speed}: {jump}");
