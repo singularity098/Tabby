@@ -172,6 +172,8 @@ impl App {
             a.init_ui();
             if let Some(p) = opts.open {
                 a.open_path(&p);
+            } else if let Some(last) = a.s.song_to_reopen() {
+                a.reopen(last);
             }
             if let Some(e) = a.s.player.error.clone() {
                 a.toast(&e, true);
@@ -308,6 +310,7 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.remember_window();
+        self.s.remember_song(true);
         self.s.player.pause();
         self.s.settings.save();
     }
@@ -610,10 +613,10 @@ impl App {
         });
         on!(app, p, on_cycle_soundfont, |a, d: i32| {
             a.s.cycle_soundfont(d);
-            if !a.s.player.has_soundfont() {
+            if a.s.settings.soundfonts().len() <= 1 {
                 a.toast(
-                    "No SoundFonts found: choose a folder of SF2 files in Settings",
-                    true,
+                    "Only the built-in sound: choose a folder of SF2 files in Settings",
+                    false,
                 );
             }
         });
@@ -696,6 +699,10 @@ impl App {
         });
         on!(app, pr, on_toggle_audition, |a| {
             a.s.settings.audition = !a.s.settings.audition;
+            a.s.settings.save();
+        });
+        on!(app, pr, on_toggle_reopen_last, |a| {
+            a.s.settings.reopen_last = !a.s.settings.reopen_last;
             a.s.settings.save();
         });
         on!(app, pr, on_tab_size_step, |a, d: i32| {
@@ -1085,6 +1092,20 @@ impl App {
                 }
                 Err(e) => self.toast(&e.to_string(), true),
             },
+        }
+    }
+
+    /// Brings back the song open last time (at start-up): a tab file
+    /// opened, the cursor on its bar, or a chiptune imported again (in the
+    /// background).
+    fn reopen(&mut self, last: tabby_core::settings::LastSong) {
+        if files::kind(&last.path) == Kind::Import {
+            self.import(last.path, last.sub);
+            return;
+        }
+        match self.s.open(&last.path) {
+            Ok(()) => self.s.restore_place(&last),
+            Err(e) => log::warn!("couldn't reopen {}: {e}", last.path.display()),
         }
     }
 
@@ -2291,6 +2312,7 @@ impl App {
                 .map_or(-1, |i| i as i32),
         );
         p.set_audition(self.s.settings.audition);
+        p.set_reopen_last(self.s.settings.reopen_last);
         p.set_tab_size(ss(format!(
             "{}%",
             (self.s.settings.tab_scale * 100.0).round()

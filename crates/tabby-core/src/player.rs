@@ -487,8 +487,23 @@ impl Default for Player {
     }
 }
 
-/// Loads a SoundFont (SF2).
+/// The built-in SoundFont ([`crate::builtin_font`]), made the first time
+/// it is asked for.
+pub fn builtin_soundfont() -> Arc<SoundFont> {
+    static FONT: std::sync::OnceLock<Arc<SoundFont>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let bytes = crate::builtin_font::sf2();
+        Arc::new(SoundFont::new(&mut &bytes[..]).expect("the built-in SoundFont loads"))
+    })
+    .clone()
+}
+
+/// Loads a SoundFont (SF2): the file at `path`, or the built-in one for its
+/// name ([`crate::settings::is_builtin_soundfont`]).
 pub fn load_soundfont(path: &std::path::Path) -> Result<Arc<SoundFont>> {
+    if crate::settings::is_builtin_soundfont(path) {
+        return Ok(builtin_soundfont());
+    }
     let f = std::fs::File::open(path).map_err(|e| anyhow!("can't open {}: {e}", path.display()))?;
     let mut r = std::io::BufReader::new(f);
     let font = SoundFont::new(&mut r)

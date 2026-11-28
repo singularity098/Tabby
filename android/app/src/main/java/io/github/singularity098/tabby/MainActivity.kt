@@ -100,7 +100,30 @@ class MainActivity : ComponentActivity(), Host {
                 TabbyRoot(model, this)
             }
         }
-        if (savedInstanceState == null) intent?.data?.let { open(it, import = false) }
+        if (savedInstanceState == null) {
+            val data = intent?.data
+            if (data != null) open(data, import = false) else reopenLast()
+        }
+    }
+
+    /** The song open last time, back (if the setting says so). */
+    private fun reopenLast() {
+        lifecycleScope.launch {
+            model.busy = true
+            val path = withContext(Dispatchers.IO) { runCatching { engine.reopenLast() }.getOrDefault("") }
+            model.busy = false
+            if (path.isNotEmpty()) {
+                val file = File(path)
+                // Saved back to the file itself, as when opened from the file
+                // browser (not a copy of a document handed over, nor a file
+                // in an archive or one Tabby can't write).
+                if (engine.kindOf(file.name).toInt() == 0 && !engine.inArchive(path) && !path.startsWith(cacheDir.absolutePath)) {
+                    document = Uri.fromFile(file)
+                    documentName = file.name
+                }
+            }
+            model.refresh()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -128,7 +151,8 @@ class MainActivity : ComponentActivity(), Host {
             model.busy = false
             if (!ok) {
                 model.toast = "${io.github.singularity098.tabby.ui.tilde(path, storageRoot())} isn't a folder"
-            } else if (engine.soundfonts().isEmpty()) {
+            } else if (engine.soundfonts().size <= 1) {
+                // (Only the built-in one.)
                 model.toast = "There are no SF2 files in that folder"
             }
             model.soundfontsChanged()

@@ -262,6 +262,7 @@ export global Prefs {
     in property <[string]> soundfonts;
     in property <int> soundfont: -1;
     in property <bool> audition;
+    in property <bool> reopen-last;
     in property <string> tab-size;
     in property <string> zoom;
     in property <bool> native-wayland;
@@ -284,6 +285,7 @@ export global Prefs {
     callback choose-soundfont-file();
     callback pick-soundfont(int);
     callback toggle-audition();
+    callback toggle-reopen-last();
     callback tab-size-step(int);
     callback zoom-step(int);
     callback toggle-native-wayland();

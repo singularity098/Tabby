@@ -59,7 +59,10 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   white.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
   effect heard as well as MIDI allows (bends, slides and vibrato as pitch
-  bends, hammer-ons softer, palm mutes and staccato shorter...).
+  bends, hammer-ons softer, palm mutes and staccato shorter...). Before any
+  SoundFont is chosen it plays through a small built-in one (made in code:
+  a plucked-string guitar and bass, sustained and overdriven tones, a drum
+  kit), which stays in the list beside the others.
 * **Practice**: play slower (down to a quarter of the speed, to learn a
   passage) or faster (to practise it at speed), at the music's own pitch;
   loop the selected bars; a metronome and a count-in; mute and solo tracks;
@@ -98,7 +101,9 @@ the view (screen or pages; staff and tab, or either alone), dark pages,
 the paper, the tab's zoom, the window's zoom) slide in from
 the gear in the title bar. Ctrl+wheel
 over the tab zooms it (its pages fit the width at 100%). The window opens
-where it was last time, as big as it was, maximised if it was.
+where it was last time, as big as it was, maximised if it was, and the song
+open when Tabby was closed opens again, the cursor on its bar (turned off in
+Settings, under Start-up; a file named on the command line opens instead).
 
 Click a beat and string to put the cursor there (Shift-click selects bars;
 Ctrl-click picks out notes, as does dragging a box round them, for Delete,
@@ -154,7 +159,8 @@ Settings (on Linux it also looks where distributions install them, such as
 `/usr/share/sounds/sf2`). On Android, Settings picks the folder too (any
 folder on the device's storage, with "All files access"), or *Add one
 SoundFont file* copies one into the app. Pick one from the list in the
-transport.
+transport. Until there are any, the built-in SoundFont plays; it stays last
+in the list, to be chosen again.
 
 Settings are kept in `~/.config/tabby/settings.json` (on Windows
 `%APPDATA%\tabby\config\settings.json`, or the `tabby-settings` folder

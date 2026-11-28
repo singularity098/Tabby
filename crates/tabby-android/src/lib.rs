@@ -137,6 +137,7 @@ pub struct Panel {
     pub has_soundfont: bool,
     pub volume_all: i32,
     pub audition: bool,
+    pub reopen_last: bool,
     pub theme: String,
     pub tab_scale: i32,
     /// 0 screen, 1 pages.
@@ -619,6 +620,7 @@ impl Engine {
             has_soundfont: v.has_soundfont,
             volume_all: v.volume_all,
             audition: v.audition,
+            reopen_last: v.reopen_last,
             theme: v.theme,
             tab_scale: v.tab_scale,
             view_mode: v.view_mode,
@@ -1325,9 +1327,29 @@ impl Engine {
 
     /// Saves the settings and stops playing (the app is going away).
     pub fn pause(&self) {
-        let g = self.lock();
+        let mut g = self.lock();
         g.s.player.pause();
+        // (The app may not be back: where the cursor is, for next time.)
+        g.s.remember_song(true);
         g.s.settings.save();
+    }
+
+    /// Opens the song open last time, if the setting says to and it is
+    /// still there (at start-up, with no file handed over): its path, or
+    /// empty if nothing was opened. Slow for a chiptune: call it off the
+    /// main thread.
+    pub fn reopen_last(&self) -> String {
+        let mut g = self.lock();
+        let Some(last) = g.s.song_to_reopen() else {
+            return String::new();
+        };
+        match g.s.reopen(&last) {
+            Ok(()) => last.path.to_string_lossy().into_owned(),
+            Err(e) => {
+                log::warn!("couldn't reopen {}: {e}", last.path.display());
+                String::new()
+            }
+        }
     }
 }
 

@@ -359,6 +359,7 @@ pub struct PanelView {
     pub has_soundfont: bool,
     pub volume_all: i32,
     pub audition: bool,
+    pub reopen_last: bool,
     pub theme: String,
     pub tab_scale: i32,
     /// 0 screen, 1 pages.
@@ -551,6 +552,7 @@ impl Session {
             has_soundfont: self.player.has_soundfont(),
             volume_all: (self.settings.volume * 100.0).round() as i32,
             audition: self.settings.audition,
+            reopen_last: self.settings.reopen_last,
             theme: self.settings.theme.clone(),
             tab_scale: (self.settings.tab_scale * 100.0).round() as i32,
             view_mode: if self.settings.pages { 1 } else { 0 },

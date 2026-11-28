@@ -267,7 +267,7 @@ export component TransportBar inherits Rectangle {
                 width: self.preferred-width;
                 spacing: 6px;
                 // Room beside the transport (it shrinks the lists first).
-                property <length> room: row.width / 2 - 190px - (Transport.has-original ? 112px : 0) - (Transport.has-soundfont ? 0 : 40px);
+                property <length> room: row.width / 2 - 190px - (Transport.has-original ? 112px : 0) - (Transport.soundfonts.length > 1 ? 0 : 40px);
                 property <length> sf-width: max(90px, min(210px, self.room - 160px));
                 if Transport.has-original: Dropdown {
                     y: (parent.height - self.height) / 2;
@@ -296,12 +296,13 @@ export component TransportBar inherits Rectangle {
                     tip: "The SoundFont it plays with ([ and ] step through them); the folder is chosen in Settings";
                     picked(i) => { Transport.pick-soundfont(i); }
                 }
-                if !Transport.has-soundfont: IconButton {
+                // (Only the built-in SoundFont found: a folder of better ones.)
+                if Transport.soundfonts.length <= 1: IconButton {
                     y: (parent.height - self.height) / 2;
                     size: 34px;
                     icon-size: 18px;
                     icon: Icons.folder-line;
-                    tip: "Choose a folder of SoundFonts (SF2)";
+                    tip: "Choose a folder of SoundFonts (SF2), for better instruments than the built-in sound";
                     clicked => { Transport.choose-soundfont-dir(); }
                 }
                 Icon {

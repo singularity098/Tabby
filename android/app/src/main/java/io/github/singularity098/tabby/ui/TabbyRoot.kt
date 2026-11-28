@@ -492,6 +492,7 @@ private fun SettingsPanel(model: Model, host: Host, onClose: () -> Unit) {
             }
             ToolButton("Add one SoundFont file (SF2)…", modifier = Modifier.fillMaxWidth()) { host.chooseSoundfont() }
             ToolButton("Hear notes as they are typed", active = p.audition, modifier = Modifier.fillMaxWidth()) { model.act("audition") }
+            ToolButton("Reopen the last song at start-up", active = p.reopenLast, modifier = Modifier.fillMaxWidth()) { model.act("reopen-last") }
             Text("THEME", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
             for (row in Looks.chunked(3)) {
                 ButtonRow {

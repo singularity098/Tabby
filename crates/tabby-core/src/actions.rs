@@ -303,6 +303,10 @@ impl Session {
                 self.settings.audition = !self.settings.audition;
                 self.settings.save();
             }
+            "reopen-last" => {
+                self.settings.reopen_last = !self.settings.reopen_last;
+                self.settings.save();
+            }
             "theme" => {
                 self.settings.theme = text.to_string();
                 self.settings.save();

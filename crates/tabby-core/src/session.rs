@@ -12,7 +12,7 @@ use crate::editor::Editor;
 use crate::files::{self, Kind};
 use crate::original::Original;
 use crate::player::{self, Player};
-use crate::settings::Settings;
+use crate::settings::{LastSong, Settings};
 
 /// The speeds offered for practice, as fractions of the written tempo.
 pub const SPEEDS: [f64; 11] = [0.25, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.25, 1.5];
@@ -152,6 +152,7 @@ impl Session {
         self.path = None;
         self.imported_from = Some(path.to_path_buf());
         self.imported_sub = sub;
+        self.remember_song(false);
         // Nothing to lose until it is edited: opening another file
         // (or another of its tunes) doesn't ask to save it (the game's
         // music is still there).
@@ -167,6 +168,7 @@ impl Session {
 
     fn after_load(&mut self, path: &Path) {
         self.settings.add_recent(path);
+        self.remember_song(false);
         self.settings.save();
         self.player.stop();
         self.refresh();
@@ -179,8 +181,72 @@ impl Session {
         self.path = None;
         self.imported_from = None;
         self.imported_sub = None;
+        self.settings.last_song = None;
         self.player.stop();
         self.refresh();
+    }
+
+    /// Keeps which song is open for next time (see
+    /// [`Settings::reopen_last`]): the file it was opened or imported
+    /// from, and the cursor's track and bar (`at_cursor`; else its start).
+    /// A new song not yet saved is nothing to reopen.
+    pub fn remember_song(&mut self, at_cursor: bool) {
+        let c = self.editor.cursor;
+        let (track, measure) = if at_cursor {
+            (c.track, c.measure)
+        } else {
+            (0, 0)
+        };
+        self.settings.last_song = match (&self.path, &self.imported_from) {
+            (Some(p), _) => Some(LastSong {
+                path: p.clone(),
+                sub: None,
+                track,
+                measure,
+            }),
+            (None, Some(p)) => Some(LastSong {
+                path: p.clone(),
+                sub: self.imported_sub,
+                track,
+                measure,
+            }),
+            (None, None) => None,
+        };
+    }
+
+    /// The song to reopen at start-up: the one open last time, if Tabby
+    /// is to reopen it and its file is still there.
+    pub fn song_to_reopen(&self) -> Option<LastSong> {
+        if !self.settings.reopen_last {
+            return None;
+        }
+        self.settings.last_song.clone().filter(|l| l.path.is_file())
+    }
+
+    /// Opens (or imports again) the song open last time, the cursor back on
+    /// its bar. (Importing a chiptune is slow: the desktop does that in the
+    /// background with [`Session::import`] and doesn't come here.)
+    pub fn reopen(&mut self, last: &LastSong) -> Result<()> {
+        match files::kind(&last.path) {
+            Kind::Import => self.import(&last.path, last.sub)?,
+            _ => self.open(&last.path)?,
+        }
+        self.restore_place(last);
+        Ok(())
+    }
+
+    /// The cursor on the track and bar it was on last time (as near as the
+    /// song has).
+    pub fn restore_place(&mut self, last: &LastSong) {
+        let doc = &self.editor.doc;
+        let track = last.track.min(doc.tracks.len().saturating_sub(1));
+        let bars = doc.tracks.get(track).map_or(0, |t| t.bars.len());
+        self.editor.cursor = crate::Cursor {
+            track,
+            measure: last.measure.min(bars.saturating_sub(1)),
+            ..crate::Cursor::default()
+        };
+        self.remember_song(true);
     }
 
     /// Saves to the file it came from. Errors (asking for a name) when
@@ -204,6 +270,7 @@ impl Session {
             self.imported_sub = None;
             self.editor.dirty = false;
             self.settings.add_recent(&path);
+            self.remember_song(true);
             self.settings.save();
         }
         Ok(())
@@ -479,6 +546,12 @@ impl Session {
     /// Plays through the SoundFont in `path` (a file in the SoundFont
     /// folder, or one anywhere).
     pub fn choose_soundfont(&mut self, path: &Path) {
+        if crate::settings::is_builtin_soundfont(path) {
+            self.settings.soundfont = Some(crate::builtin_font::NAME.into());
+            self.settings.save();
+            self.load_soundfont();
+            return;
+        }
         if self.settings.soundfont_dir.is_none() {
             self.settings.soundfont_dir = path.parent().map(Path::to_path_buf);
         }
@@ -566,5 +639,67 @@ mod tests {
         s.step_speed(false);
         assert_eq!(s.speed, 0.5);
         assert!(s.title().contains("x.musicxml"));
+    }
+
+    #[test]
+    fn the_built_in_soundfont_is_always_there() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TABBY_HOME", dir.path());
+        let fonts = dir.path().join("fonts");
+        std::fs::create_dir_all(&fonts).unwrap();
+        // No SoundFonts in the folder: the built-in one plays.
+        let mut s = Session::new(Settings {
+            soundfont_dir: Some(fonts.clone()),
+            ..Settings::default()
+        });
+        assert!(s.player.has_soundfont());
+        assert_eq!(s.soundfont_name, crate::builtin_font::NAME);
+        assert_eq!(s.settings.soundfonts().len(), 1);
+        // One in the folder: it is listed first (and used), the built-in
+        // one after it, still to be chosen.
+        std::fs::write(fonts.join("a.sf2"), crate::builtin_font::sf2()).unwrap();
+        s.set_soundfont_dir(&fonts);
+        assert_eq!(s.soundfont_name, "a");
+        let all = s.settings.soundfonts();
+        assert_eq!(all.len(), 2);
+        assert!(crate::settings::is_builtin_soundfont(&all[1]));
+        s.choose_soundfont(&all[1]);
+        assert_eq!(s.soundfont_name, crate::builtin_font::NAME);
+        assert_eq!(s.settings.soundfont_dir.as_deref(), Some(fonts.as_path()));
+        assert!(s.player.has_soundfont());
+        s.cycle_soundfont(1);
+        assert_eq!(s.soundfont_name, "a");
+        s.cycle_soundfont(-1);
+        assert_eq!(s.soundfont_name, crate::builtin_font::NAME);
+    }
+
+    #[test]
+    fn reopens_the_last_song() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TABBY_HOME", dir.path());
+        let mut s = Session::new(Settings::default());
+        s.editor.digit(5);
+        let p = dir.path().join("last.gp5");
+        s.save_as(&p).unwrap();
+        assert_eq!(
+            s.settings.last_song.as_ref().map(|l| l.path.clone()),
+            Some(p.clone())
+        );
+        // A new song, unsaved, is nothing to reopen.
+        s.new_document();
+        assert!(s.song_to_reopen().is_none());
+        s.open(&p).unwrap();
+        s.remember_song(true);
+        let mut t = Session::new(s.settings.clone());
+        let last = t.song_to_reopen().expect("a song to reopen");
+        t.reopen(&last).unwrap();
+        assert_eq!(t.path.as_deref(), Some(p.as_path()));
+        assert_eq!(t.editor.doc.tracks[0].bars[0].voices[0][0].notes[0].fret, 5);
+        // Not when the setting is off, nor when the file is gone.
+        t.settings.reopen_last = false;
+        assert!(t.song_to_reopen().is_none());
+        t.settings.reopen_last = true;
+        std::fs::remove_file(&p).unwrap();
+        assert!(t.song_to_reopen().is_none());
     }
 }

@@ -59,7 +59,7 @@ export component SettingsPanel inherits Rectangle {
                     }
                     SettingRow {
                         label: "SoundFont";
-                        detail: Prefs.soundfonts.length == 0 ? "No SF2 files found: choose a folder holding some, or a file" : "What the tab is played with";
+                        detail: Prefs.soundfonts.length <= 1 ? "Only the built-in sound: choose a folder of SF2 files, or a file, for better instruments" : "What the tab is played with";
                         Dropdown {
                             y: (parent.height - self.height) / 2;
                             width: 200px;
@@ -77,6 +77,14 @@ export component SettingsPanel inherits Rectangle {
                     SettingRow {
                         label: "Hear notes as they are typed";
                         Toggle { y: (parent.height - self.height) / 2; checked: Prefs.audition; toggled => { Prefs.toggle-audition(); } }
+                    }
+                }
+                SectionTitle { text: "START-UP"; }
+                Card {
+                    SettingRow {
+                        label: "Reopen the last song";
+                        detail: "The song open when Tabby was closed, with the cursor on its bar";
+                        Toggle { y: (parent.height - self.height) / 2; checked: Prefs.reopen-last; toggled => { Prefs.toggle-reopen-last(); } }
                     }
                 }
                 SectionTitle { text: "FILE BROWSER FOLDERS"; }

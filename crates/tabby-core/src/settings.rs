@@ -62,6 +62,23 @@ pub struct Settings {
     /// What plays a song imported from game music: 0 the SoundFont, 1 the
     /// original music, 2 both.
     pub sound: u8,
+    /// The song open last time brought back at start-up (with the cursor
+    /// on the bar it was on), as Chippy brings back what was playing.
+    pub reopen_last: bool,
+    /// The song open when Tabby last ran.
+    pub last_song: Option<LastSong>,
+}
+
+/// The song open when Tabby last ran: its file (the one it was opened
+/// from, or imported from, and which tune), and where the cursor was.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LastSong {
+    pub path: PathBuf,
+    /// The tune imported, of a file holding several.
+    pub sub: Option<u32>,
+    pub track: usize,
+    pub measure: usize,
 }
 
 /// A window's place on the screen: its top left corner in physical pixels
@@ -116,6 +133,8 @@ impl Default for Settings {
             browser_home: None,
             dark_pages: true,
             sound: 1,
+            reopen_last: true,
+            last_song: None,
         }
     }
 }
@@ -187,7 +206,8 @@ impl Settings {
     }
 
     /// The SoundFonts to choose from: those in the chosen folder, else
-    /// those found where Linux distributions put them.
+    /// those found where Linux distributions put them, and last the
+    /// built-in one ([`builtin_soundfont`]), always there.
     pub fn soundfonts(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Some(d) = &self.soundfont_dir {
@@ -217,13 +237,18 @@ impl Settings {
                 out.extend(found);
             }
         }
+        out.push(builtin_soundfont());
         out
     }
 
-    /// The SoundFont to play with: the one chosen, else the first found.
+    /// The SoundFont to play with: the one chosen, else the first found
+    /// (the built-in one when there are none).
     pub fn soundfont_path(&self) -> Option<PathBuf> {
         let all = self.soundfonts();
         if let Some(name) = &self.soundfont {
+            if name == crate::builtin_font::NAME {
+                return Some(builtin_soundfont());
+            }
             if let Some(p) = all
                 .iter()
                 .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == *name))
@@ -237,6 +262,16 @@ impl Settings {
         }
         all.into_iter().next()
     }
+}
+
+/// The built-in SoundFont, as it is listed among the SoundFonts found: a
+/// path that is only its name.
+pub fn builtin_soundfont() -> PathBuf {
+    PathBuf::from(crate::builtin_font::NAME)
+}
+
+pub fn is_builtin_soundfont(p: &std::path::Path) -> bool {
+    p.as_os_str() == crate::builtin_font::NAME
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 //! Android app (Compose, through `tabby-android`) are built on it.
 
 pub mod actions;
+pub mod builtin_font;
 pub mod editor;
 pub mod feed;
 pub mod files;
