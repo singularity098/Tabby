@@ -215,12 +215,13 @@ impl Session {
     }
 
     /// The song to reopen at start-up: the one open last time, if Tabby
-    /// is to reopen it and its file is still there.
+    /// is to reopen it and its file is still there (on disk, or inside an
+    /// archive, where a game's tunes are often kept).
     pub fn song_to_reopen(&self) -> Option<LastSong> {
         if !self.settings.reopen_last {
             return None;
         }
-        self.settings.last_song.clone().filter(|l| l.path.is_file())
+        self.settings.last_song.clone().filter(|l| files::exists(&l.path))
     }
 
     /// Opens (or imports again) the song open last time, the cursor back on

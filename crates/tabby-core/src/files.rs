@@ -411,6 +411,11 @@ pub fn is_archive(p: &Path) -> bool {
     }
 }
 
+/// Whether `p` is a file, on disk or inside an archive.
+pub fn exists(p: &Path) -> bool {
+    p.is_file() || in_archive(p).is_some_and(|(_, inside)| !inside.is_empty())
+}
+
 /// A path inside an archive (the archive's own path, then what's inside
 /// it: `/music/Game.zip/Stage 1.nsf`): the archive on disk and the path
 /// inside it ('/'-separated; "" the archive's top). None for anything
