@@ -53,7 +53,8 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   the title over them too), or the song on A4 or Letter pages with its
   title, artist, writers and tuning on the first page and page numbers, as
   it prints (Print opens the pages as a PDF; Save as can write the PDF).
-  The view, the notation shown and dark or white pages are set in
+  A bar too long for a row (a shred run of thirty-seconds) wraps onto the
+  next, broken on a beat. The view, the notation shown and dark or white pages are set in
   Settings. The pages are drawn dark by default; they always print on
   white.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every

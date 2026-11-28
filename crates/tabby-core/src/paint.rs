@@ -231,7 +231,10 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
         }
     };
     for b in &r.bars {
-        across(&mut p, Layer::Staff, b.x);
+        // A bar wrapped from the row before has no line at its start.
+        if !b.cont_in {
+            across(&mut p, Layer::Staff, b.x);
+        }
         p.bars.push(BarArea {
             x: b.x,
             w: b.w,
@@ -314,7 +317,10 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
             });
         }
     }
-    across(&mut p, Layer::Staff, end);
+    // Nor one wrapped onto the next at its end.
+    if !r.bars.last().is_some_and(|b| b.cont_out) {
+        across(&mut p, Layer::Staff, end);
+    }
 
     if st.tab {
         tab_lines(l, r, &mut p, top);

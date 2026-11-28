@@ -166,6 +166,9 @@ export component Chip inherits Rectangle {
     callback clicked;
     opacity: root.enabled ? 1 : 0.35;
     height: 38px;
+    // Never squeezed past its label (a long detail beside it in a
+    // SettingRow would otherwise leave it an empty pill).
+    min-width: label.preferred-width + 28px;
     preferred-width: label.preferred-width + 28px;
     horizontal-stretch: 0;
     border-radius: 19px;

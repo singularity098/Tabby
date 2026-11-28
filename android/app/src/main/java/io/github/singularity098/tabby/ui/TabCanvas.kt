@@ -140,8 +140,9 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
         val tab = model.tab
         val panel = model.panel
         val heightDp = (tab?.height ?: 0f) + 24f
-        // A bar with many notes can't be squeezed to the width: the sheet is
-        // as wide as its widest row, and pans sideways.
+        // A bar too long for a row is wrapped onto the next; should a row
+        // still reach past the width, the sheet is as wide as its widest
+        // row, and pans sideways.
         val reach = tab?.rows?.maxOfOrNull { r -> r.bars.maxOfOrNull { it.x + it.w } ?: 0f } ?: 0f
         val paper = tab?.pages?.isNotEmpty() == true
         val pageW = tab?.pages?.firstOrNull()?.w ?: 0f

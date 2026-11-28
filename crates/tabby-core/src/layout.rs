@@ -116,6 +116,12 @@ pub struct BarBox {
     /// Holds more than its time signature allows.
     pub overfull: bool,
     pub selected: bool,
+    /// Carried on from the row before: a bar too long for one row is
+    /// wrapped onto the next, and the piece after the break has no bar
+    /// line at its start (nor number, signature or headings).
+    pub cont_in: bool,
+    /// Carried on onto the next row: no bar line at its end.
+    pub cont_out: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -308,6 +314,17 @@ pub fn bend_label(hundredths: i16) -> String {
     }
 }
 
+/// A bar, or the piece of one that fits a row: the first voice's beats
+/// `from..to`, carried on from the row before or onto the next.
+#[derive(Clone, Copy, Debug)]
+struct Unit {
+    m: usize,
+    from: usize,
+    to: usize,
+    cont_in: bool,
+    cont_out: bool,
+}
+
 /// Lays out `track` across `width`, or on pages of `style.page` (then
 /// `width` is the page's).
 pub fn layout(
@@ -457,40 +474,126 @@ pub fn layout(
         naturals[m].head + naturals[m].tail + if first { row_start(m) } else { key_change(m) }
     };
 
-    // Bars into rows.
+    // Bars into pieces: a whole bar, or, where one is too long for a row
+    // (a shred run of thirty-seconds), runs of its beats, each a row
+    // wide, wrapped down the rows.
     let avail = (width - label - 8.0).max(120.0);
-    let mut rows_of: Vec<Vec<usize>> = Vec::new();
-    let mut cur: Vec<usize> = Vec::new();
+    // A piece carried on from the row before starts with this much room.
+    const CONT_HEAD: f32 = 6.0;
+    let mut rows_of: Vec<Vec<Unit>> = Vec::new();
+    let mut cur: Vec<Unit> = Vec::new();
     let mut used = 0.0;
     for (m, nat) in naturals.iter().enumerate() {
         let beats: f32 = nat.beats.iter().sum();
-        let mut w = fixed_of(m, cur.is_empty()) + beats;
-        if !cur.is_empty() && used + w > avail {
-            rows_of.push(std::mem::take(&mut cur));
-            used = 0.0;
-            w = fixed_of(m, true) + beats;
+        let n = nat.beats.len();
+        let whole = Unit {
+            m,
+            from: 0,
+            to: n,
+            cont_in: false,
+            cont_out: false,
+        };
+        // On this row, or whole on the next.
+        let here = fixed_of(m, cur.is_empty()) + beats;
+        if cur.is_empty() || used + here <= avail {
+            cur.push(whole);
+            used += here;
+            continue;
         }
-        cur.push(m);
-        used += w;
+        let alone = fixed_of(m, true) + beats;
+        if alone <= avail || n < 2 {
+            rows_of.push(std::mem::take(&mut cur));
+            cur.push(whole);
+            used = alone;
+            continue;
+        }
+        // Too long for any row: its beats as far as the row goes, the
+        // rest wrapped onto the rows after.
+        let fit = |start: f32, from: usize| -> usize {
+            let mut used = start;
+            let mut to = from;
+            while to < n {
+                let tail = if to + 1 == n { nat.tail } else { 0.0 };
+                if used + nat.beats[to] + tail > avail {
+                    break;
+                }
+                used += nat.beats[to];
+                to += 1;
+            }
+            to
+        };
+        let mut from = 0;
+        while from < n {
+            let head = if from == 0 { nat.head } else { CONT_HEAD };
+            let pre = |first: bool| if first { row_start(m) } else { key_change(m) };
+            let mut start = used + pre(cur.is_empty()) + head;
+            let mut to = fit(start, from);
+            // Not begun at the end of a row for only a few beats.
+            if !cur.is_empty() && to - from < 4.min(n - from) {
+                rows_of.push(std::mem::take(&mut cur));
+                start = pre(true) + head;
+                to = fit(start, from);
+            }
+            let mut to = to.max(from + 1);
+            // Broken on a beat (not in a beamed group) where one is near.
+            if to < n {
+                let head = &doc.measures[m];
+                let beat_len = if tablature::meter::compound(head.sig) {
+                    tablature::doc::PPQ * 3 / 2
+                } else {
+                    tablature::doc::PPQ * 4 / head.sig.1.max(1) as u32
+                };
+                let v0 = t.bars[m].voice(0);
+                let tick_of = |k: usize| -> u32 { v0[..k].iter().map(|b| b.dur.ticks()).sum() };
+                if let Some(k) = (from + (to - from) / 2 + 1..to)
+                    .rev()
+                    .find(|&k| tick_of(k) % beat_len == 0)
+                {
+                    to = k;
+                }
+            }
+            let tail = if to == n { nat.tail } else { 0.0 };
+            cur.push(Unit {
+                m,
+                from,
+                to,
+                cont_in: from > 0,
+                cont_out: to < n,
+            });
+            used = start + nat.beats[from..to].iter().sum::<f32>() + tail;
+            if to < n {
+                rows_of.push(std::mem::take(&mut cur));
+                used = 0.0;
+            }
+            from = to;
+        }
     }
     if !cur.is_empty() {
         rows_of.push(cur);
     }
+    // A piece's room besides its beats, first in its row or not.
+    let fixed_u = |u: &Unit, first: bool| -> f32 {
+        let nat = &naturals[u.m];
+        let head = if u.cont_in { CONT_HEAD } else { nat.head };
+        let tail = if u.cont_out { 0.0 } else { nat.tail };
+        let pre = if first {
+            row_start(u.m)
+        } else if u.cont_in {
+            0.0
+        } else {
+            key_change(u.m)
+        };
+        head + tail + pre
+    };
+    let beats_u = |u: &Unit| -> f32 { naturals[u.m].beats[u.from..u.to].iter().sum() };
 
     let staff = Staff::for_track(t, staff_top, sp);
     let mut ties: [Vec<(i32, f32)>; 2] = [Vec::new(), Vec::new()];
     let mut rows = Vec::new();
     let mut sig_shown = None;
     for (ri, ms) in rows_of.iter().enumerate() {
-        let fixed: f32 = ms
-            .iter()
-            .enumerate()
-            .map(|(j, &m)| fixed_of(m, j == 0))
-            .sum();
-        let flex: f32 = ms
-            .iter()
-            .map(|&m| naturals[m].beats.iter().sum::<f32>())
-            .sum();
+        let fixed: f32 = ms.iter().enumerate().map(|(j, u)| fixed_u(u, j == 0)).sum();
+        let flex: f32 = ms.iter().map(&beats_u).sum();
         let natural = fixed + flex;
         let last = ri + 1 == rows_of.len();
         // Stretch the beats to fill the row (not a short last row).
@@ -511,23 +614,31 @@ pub fn layout(
             }
         }
         let mut x = label;
-        for (j, &m) in ms.iter().enumerate() {
+        for (j, u) in ms.iter().enumerate() {
+            let m = u.m;
             let head = &doc.measures[m];
             let nat = &naturals[m];
             let bar_x = x;
-            let pre = if j == 0 { row_start(m) } else { key_change(m) };
-            let sig = if sig_shown != Some(head.sig) {
+            let pre = if j == 0 {
+                row_start(m)
+            } else if u.cont_in {
+                0.0
+            } else {
+                key_change(m)
+            };
+            let sig = if !u.cont_in && sig_shown != Some(head.sig) {
                 format!("{}/{}", head.sig.0, head.sig.1)
             } else {
                 String::new()
             };
             sig_shown = Some(head.sig);
-            let tempo = match (m, head.tempo) {
-                (0, _) => format!("♩ = {}", doc.tempo.round()),
-                (_, Some(b)) => format!("♩ = {}", b.round()),
+            let tempo = match (u.cont_in, m, head.tempo) {
+                (true, _, _) => String::new(),
+                (_, 0, _) => format!("♩ = {}", doc.tempo.round()),
+                (_, _, Some(b)) => format!("♩ = {}", b.round()),
                 _ => String::new(),
             };
-            let ending = if head.endings != 0 {
+            let ending = if head.endings != 0 && !u.cont_in {
                 let nums: Vec<String> = (0..32)
                     .filter(|b| head.endings & (1 << b) != 0)
                     .map(|b| (b + 1).to_string())
@@ -539,12 +650,18 @@ pub fn layout(
             let bar = &t.bars[m];
             let len = head.ticks();
             let overfull = (0..bar.voices.len()).any(|v| bar.voice_ticks(v) > len);
-            let first_beat = x + pre + nat.head;
+            let first_beat = x + pre + if u.cont_in { CONT_HEAD } else { nat.head };
             let mut bx = first_beat;
+            // The ticks this piece of the bar covers.
+            let v0 = bar.voice(0);
+            let tick_of = |k: usize| -> u32 { v0[..k].iter().map(|b| b.dur.ticks()).sum() };
+            let t_from = tick_of(u.from);
+            let t_to = if u.cont_out { tick_of(u.to) } else { u32::MAX };
+            let in_piece = |tk: u32| tk >= t_from && tk < t_to;
             // Beat positions of the first voice, and tick → x for others.
             let mut starts: Vec<(u32, f32, f32)> = Vec::new();
-            let mut tick = 0u32;
-            for (k, b) in bar.voice(0).iter().enumerate() {
+            let mut tick = t_from;
+            for (k, b) in v0.iter().enumerate().take(u.to).skip(u.from) {
                 let w = nat.beats[k] * scale;
                 starts.push((tick, bx, w));
                 row.beats.push(BeatBox {
@@ -563,7 +680,8 @@ pub fn layout(
                 match starts.iter().rposition(|s| s.0 <= tk) {
                     Some(i) => {
                         let (t0, x0, w) = starts[i];
-                        let t1 = starts.get(i + 1).map_or(len.max(t0 + 1), |s| s.0);
+                        let end = if u.cont_out { t_to } else { len };
+                        let t1 = starts.get(i + 1).map_or(end.max(t0 + 1), |s| s.0);
                         x0 + w * (tk - t0) as f32 / (t1 - t0).max(1) as f32
                     }
                     None => first_beat,
@@ -578,8 +696,12 @@ pub fn layout(
             for (vi, voice) in bar.voices.iter().enumerate() {
                 let mut tick = 0u32;
                 for (k, b) in voice.iter().enumerate() {
+                    if !in_piece(tick) {
+                        tick += b.dur.ticks();
+                        continue;
+                    }
                     let (x0, w) = if vi == 0 {
-                        (starts[k].1, starts[k].2)
+                        (starts[k - u.from].1, starts[k - u.from].2)
                     } else {
                         let x0 = x_of(tick);
                         let x1 = x_of(tick + b.dur.ticks());
@@ -628,8 +750,9 @@ pub fn layout(
                         });
                     }
                     if vi == 0 {
-                        // Rhythm below the staff.
-                        let next = voice.get(k + 1);
+                        // Rhythm below the staff (beamed no further than
+                        // the piece).
+                        let next = voice.get(k + 1).filter(|_| k + 1 < u.to);
                         let flags = match b.dur.base {
                             8 => 1,
                             16 => 2,
@@ -669,6 +792,7 @@ pub fn layout(
             if show_staff {
                 let ink = &mut row.ink;
                 if j == 0 {
+                    // A bar wrapped onto this row gets its clef and key again.
                     notation::clef(ink, &staff, bar_x + 6.0);
                     notation::key_signature(
                         ink,
@@ -684,25 +808,35 @@ pub fn layout(
                 }
                 notation::bar(ink, &staff, head.key, head.sig, &nbeats, &mut ties);
             }
-            let w = end_x + nat.tail - bar_x;
+            let w = end_x + if u.cont_out { 0.0 } else { nat.tail } - bar_x;
             row.bars.push(BarBox {
                 x: bar_x,
                 w,
                 measure: m,
-                number: (m + 1).to_string(),
+                number: if u.cont_in {
+                    String::new()
+                } else {
+                    (m + 1).to_string()
+                },
                 sig,
                 sig_x: first_beat - 11.0,
-                repeat_open: head.repeat_open,
-                repeat_close: if head.repeat_close > 0 {
+                repeat_open: head.repeat_open && !u.cont_in,
+                repeat_close: if head.repeat_close > 0 && !u.cont_out {
                     format!("x{}", head.repeat_close as u32 + 1)
                 } else {
                     String::new()
                 },
                 ending,
-                marker: head.marker.clone().unwrap_or_default(),
+                marker: if u.cont_in {
+                    String::new()
+                } else {
+                    head.marker.clone().unwrap_or_default()
+                },
                 tempo,
                 overfull,
                 selected: selection.is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&m)),
+                cont_in: u.cont_in,
+                cont_out: u.cont_out,
             });
             x = bar_x + w;
         }
@@ -1220,7 +1354,8 @@ pub fn find_beat(
             return Some((ri, b.x, b.w));
         }
     }
-    for (ri, r) in l.rows.iter().enumerate() {
+    // The bar's last piece, where it was wrapped over rows.
+    for (ri, r) in l.rows.iter().enumerate().rev() {
         if let Some(bar) = r.bars.iter().find(|b| b.measure == measure) {
             let last = r
                 .beats
@@ -1273,5 +1408,64 @@ mod tests {
         assert_eq!(bend_label(100), "full");
         assert_eq!(bend_label(50), "½");
         assert_eq!(bend_label(150), "1½");
+    }
+
+    #[test]
+    fn wraps_a_bar_too_long_for_a_row() {
+        let mut d = Document::new();
+        // A shred bar: sixty-four 64ths, two voices' worth of fret numbers.
+        d.tracks[0].bars[1].voices[0] = (0..64)
+            .map(|i| Beat {
+                dur: Duration::new(64),
+                notes: vec![DNote::new((i % 6) as u8, 12 + (i % 10) as u8)],
+                ..Default::default()
+            })
+            .collect();
+        for staff in [false, true] {
+            let style = Style {
+                staff,
+                ..Style::default()
+            };
+            let width = 500.0;
+            let l = layout(&d, 0, width, style, None);
+            let pieces: Vec<(usize, &BarBox)> = l
+                .rows
+                .iter()
+                .enumerate()
+                .flat_map(|(i, r)| r.bars.iter().map(move |b| (i, b)))
+                .filter(|(_, b)| b.measure == 1)
+                .collect();
+            assert!(pieces.len() >= 2, "{}", pieces.len());
+            // Wrapped from row to row, all of it on the screen.
+            for (k, (ri, b)) in pieces.iter().enumerate() {
+                assert_eq!(b.cont_in, k > 0);
+                assert_eq!(b.cont_out, k + 1 < pieces.len());
+                assert_eq!(b.number.is_empty(), k > 0);
+                assert!(b.x + b.w <= width, "{} {}", b.x, b.w);
+                if k > 0 {
+                    assert_eq!(*ri, pieces[k - 1].0 + 1);
+                }
+            }
+            // Every beat laid out once, in order.
+            let beats: Vec<usize> = l
+                .rows
+                .iter()
+                .flat_map(|r| r.beats.iter())
+                .filter(|b| b.measure == 1 && b.voice == 0)
+                .map(|b| b.beat)
+                .collect();
+            assert_eq!(beats, (0..64).collect::<Vec<_>>());
+            let last = pieces.last().unwrap().0;
+            assert_eq!(find_beat(&l, 1, 0, 63).map(|f| f.0), Some(last));
+            assert_eq!(find_beat(&l, 1, 0, 64).map(|f| f.0), Some(last));
+            // No bar line where it wraps.
+            let p = crate::paint::paint(&l);
+            let first = &p[pieces[0].0];
+            let end = pieces[0].1.x + pieces[0].1.w;
+            assert!(!first
+                .segs
+                .iter()
+                .any(|g| (g.x0 - end).abs() < 0.5 && (g.x1 - end).abs() < 0.5));
+        }
     }
 }
