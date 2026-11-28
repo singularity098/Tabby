@@ -60,6 +60,7 @@ object Icons {
     const val chipLine = "M 7 5 L 17 5 A 2 2 0 0 1 19 7 L 19 17 A 2 2 0 0 1 17 19 L 7 19 A 2 2 0 0 1 5 17 L 5 7 A 2 2 0 0 1 7 5 Z M 9 2.5 L 9 5 M 12 2.5 L 12 5 M 15 2.5 L 15 5 M 9 19 L 9 21.5 M 12 19 L 12 21.5 M 15 19 L 15 21.5 M 2.5 9 L 5 9 M 2.5 12 L 5 12 M 2.5 15 L 5 15 M 19 9 L 21.5 9 M 19 12 L 21.5 12 M 19 15 L 21.5 15"
     const val chipSolid = "M 9.2 9.2 L 14.8 9.2 L 14.8 14.8 L 9.2 14.8 Z"
     const val soundfontLine = "M 4 5 L 20 5 L 20 19 L 4 19 Z M 7.5 5 L 7.5 13 L 9.5 13 L 9.5 5 M 12 13 L 12 19 M 14.5 5 L 14.5 13 L 16.5 13 L 16.5 5 M 7.5 13 L 7.5 19 M 16.5 13 L 16.5 19"
+    const val slidersLine = "M 4 7 L 7 7 M 11 7 L 20 7 M 9 4.5 A 2.5 2.5 0 1 1 9 9.5 A 2.5 2.5 0 1 1 9 4.5 Z M 4 17 L 12 17 M 16 17 L 20 17 M 14 14.5 A 2.5 2.5 0 1 1 14 19.5 A 2.5 2.5 0 1 1 14 14.5 Z"
     const val volumeSolid = "M 3 9 L 7 9 L 12 4.5 L 12 19.5 L 7 15 L 3 15 Z"
     const val volumeLine = "M 15.5 8.8 A 4.5 4.5 0 0 1 15.5 15.2 M 18.4 5.8 A 8.6 8.6 0 0 1 18.4 18.2"
 }

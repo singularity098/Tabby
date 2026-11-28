@@ -65,6 +65,15 @@ class MainActivity : ComponentActivity(), Host {
             model.toast = "That folder isn't on the device's storage: choose one there"
         }
     }
+    private val soundfontTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val path = Folders.pathFor(uri)
+        if (path != null) {
+            setSoundfontFolder(path)
+        } else {
+            model.toast = "That folder isn't on the device's storage: choose one there"
+        }
+    }
     private val readPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { model.refresh() }
     private val soundfontDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -78,6 +87,7 @@ class MainActivity : ComponentActivity(), Host {
             }
             if (ok) {
                 withContext(Dispatchers.IO) { engine.setSoundfont(dest.absolutePath) }
+                model.soundfontsChanged()
             } else {
                 model.toast = "Couldn't read the SoundFont"
             }
@@ -117,6 +127,23 @@ class MainActivity : ComponentActivity(), Host {
     override fun openFile() = model.guard { openDoc.launch(arrayOf("*/*")) }
     override fun importFile() = model.guard { importDoc.launch(arrayOf("*/*")) }
     override fun chooseSoundfont() = soundfontDoc.launch(arrayOf("*/*"))
+    override fun chooseSoundfontFolder() = soundfontTree.launch(Folders.documentUriFor(engine.soundfontDir().ifEmpty { storageRoot() }))
+
+    override fun setSoundfontFolder(path: String) {
+        lifecycleScope.launch {
+            model.busy = true
+            // (Loading the SoundFont can take a moment.)
+            val ok = withContext(Dispatchers.IO) { engine.setSoundfontDir(path) }
+            model.busy = false
+            if (!ok) {
+                model.toast = "$path isn't a folder"
+            } else if (engine.soundfonts().isEmpty()) {
+                model.toast = "There are no SF2 files in that folder"
+            }
+            model.soundfontsChanged()
+        }
+    }
+
     override fun chooseLibraryFolder() = libraryTree.launch(Folders.documentUriFor(storageRoot()))
     override fun storageRoot(): String = Environment.getExternalStorageDirectory().absolutePath
 

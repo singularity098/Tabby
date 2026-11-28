@@ -114,24 +114,30 @@ doesn't ask to be saved until it is edited. Typing works as in Guitar Pro:
 | Ctrl+N/O/I/S, Ctrl+Shift+S, Ctrl+P | new, open, import, save; save as; print |
 | F11, Ctrl+plus/minus/0, Ctrl+wheel | fullscreen; zoom everything; zoom the tab |
 
-On Android the panel has a fret keypad and arrows and the view (screen or
-pages; staff and tab, or either alone; dark or white pages), and sits
-beside the tab on a tablet (or in landscape on a large phone; the sidebar
-button hides it) and slides over it from that button on a phone. Tap the
-tab to move the cursor (and the playing, while it plays), long-press to
-select bars, double-tap to play from there; with **Pick notes** on, taps
-pick notes out and a drag draws a box round them. The **Files** button
-slides the file browser in (it asks for "All files access", as Chippy
-does; its folders are set in Settings; it goes into archives too, and its
-edge drags wider), the track card merges tracks, Save as writes the pages
-as a PDF too, opening another song over changes asks about saving them
-first, and the transport has the same seek bar, speed, centred play
-button, original music and follow as the desktop's.
+On Android the edit bar under the tracks scrolls sideways, as the desktop's
+does: the cursor's arrows and a fret keypad, the view (screen or pages;
+staff and tab, or either alone; dark or white pages), note values, effects,
+beat and bar. Choices that exclude each other are lists: tap one, or press
+and slide to an item and let go. Tap the tab to move the cursor (and the
+playing, while it plays), long-press to select bars, double-tap to play from
+there; a bar too wide for the screen scrolls sideways; with **Pick notes**
+on, taps pick notes out and a drag draws a box round them. The folder button
+at the left of the title bar slides the file browser in from the left (it
+asks for "All files access", as Chippy does; its folders are set in
+Settings; it goes into archives too, and its edge drags wider), and the
+button at the right slides Settings in from the right; both can be swiped in
+from their edge and swiped away. The **Track…** button holds the track's
+sound, tuning and merging, Save as writes the pages as a PDF too, opening
+another song over changes asks about saving them first, and the transport
+has the same seek bar, speed, centred play button, original music and
+follow as the desktop's, with the metronome at the bottom left.
 
 **SoundFonts**: Tabby plays with the SF2 files in the folder chosen in
 Settings (on Linux it also looks where distributions install them, such as
-`/usr/share/sounds/sf2`). On Android, *Add a SoundFont* copies one into the
-app. Pick one from the list in the transport.
+`/usr/share/sounds/sf2`). On Android, Settings picks the folder too (any
+folder on the device's storage, with "All files access"), or *Add one
+SoundFont file* copies one into the app. Pick one from the list in the
+transport.
 
 Settings are kept in `~/.config/tabby/settings.json` (on Windows
 `%APPDATA%\tabby\config\settings.json`, or the `tabby-settings` folder

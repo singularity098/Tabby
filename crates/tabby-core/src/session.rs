@@ -428,6 +428,18 @@ impl Session {
         self.load_soundfont();
     }
 
+    /// Takes every SoundFont in `dir` as the choices (the one in use stays
+    /// if it is there, else the first is used). False if it isn't a folder.
+    pub fn set_soundfont_dir(&mut self, dir: &Path) -> bool {
+        if !dir.is_dir() {
+            return false;
+        }
+        self.settings.soundfont_dir = Some(dir.to_path_buf());
+        self.settings.save();
+        self.load_soundfont();
+        true
+    }
+
     /// The next (or previous) SoundFont in the folder.
     pub fn cycle_soundfont(&mut self, step: i32) {
         let all = self.settings.soundfonts();

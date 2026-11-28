@@ -4,8 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -59,6 +60,7 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     val measurer = rememberTextMeasurer()
     val scroll = rememberScrollState()
+    val hscroll = rememberScrollState()
     val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val widthDp = maxWidth.value
@@ -67,11 +69,15 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
         val panel = model.panel
         val frame = model.frame
         val heightDp = (tab?.height ?: 0f) + 24f
+        // A bar with many notes can't be squeezed to the width: the sheet is
+        // as wide as its widest row, and scrolls sideways.
+        val reach = tab?.rows?.maxOfOrNull { r -> r.bars.maxOfOrNull { it.x + it.w } ?: 0f } ?: 0f
         val paper = tab?.pages?.isNotEmpty() == true
         val pageW = tab?.pages?.firstOrNull()?.w ?: 0f
         // Where the page (or sheet) starts across.
         val offsetDp = if (paper) maxOf(8f, (widthDp - pageW) / 2f) else 0f
         val k = tab?.scale ?: 1f
+        val contentDp = maxOf(widthDp, if (paper) offsetDp + reach + 8f else reach + 12f)
         val sp = tab?.sp ?: 8f
         val showTab = panel.notation != 2
         val fs = density.fontScale
@@ -83,6 +89,18 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
             Ink(Color(0xFF1B1B1F), Color(0xFF4A4A52), Color(0xFF8A8A92), Color(0xFF9C9CA4), Color.White)
         } else {
             Ink(look.text, look.textDim, Color(0xFF5C5C64), Color(0x29FFFFFF), TabbyBackground)
+        }
+        // Scrolls sideways so that [x, x + w) (dp, along the sheet) shows.
+        suspend fun keepInView(x: Float, w: Float) {
+            if (contentDp <= widthDp + 0.5f) return
+            val left = with(density) { (offsetDp + x - 24f).dp.toPx() }.toInt()
+            val right = with(density) { (offsetDp + x + w + 24f).dp.toPx() }.toInt()
+            val view = with(density) { widthDp.dp.toPx() }.toInt()
+            if (left < hscroll.value) {
+                hscroll.animateScrollTo(left.coerceIn(0, hscroll.maxValue))
+            } else if (right > hscroll.value + view) {
+                hscroll.animateScrollTo((right - view).coerceIn(0, hscroll.maxValue))
+            }
         }
         // A new row of the cursor that isn't wholly in view comes to the top
         // (the first row: the top of the sheet, title and all).
@@ -97,6 +115,11 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
                 val to = if (ri == 0) 0 else top - with(density) { 6.dp.toPx() }.toInt()
                 scroll.animateScrollTo(to.coerceIn(0, scroll.maxValue))
             }
+            keepInView(panel.cursorX, panel.cursorW)
+        }
+        // Playing, the playhead is kept in view too.
+        LaunchedEffect(frame.playX, frame.playRow, frame.state) {
+            if (frame.state.toInt() != 0 && panel.follow && frame.playRow >= 0) keepInView(frame.playX, 2f)
         }
         // The box being dragged round notes (dp, from the sheet's top-left).
         var box by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
@@ -104,9 +127,10 @@ fun TabCanvas(model: Model, modifier: Modifier = Modifier) {
         val small = TextStyle(fontSize = (10f * k / fs).sp, fontWeight = FontWeight.Normal, color = ink.dim)
         Canvas(
             Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(scroll)
-                .height(heightDp.dp)
+                .horizontalScroll(hscroll)
+                .size(contentDp.dp, heightDp.dp)
                 .pointerInput(offsetDp) {
                     val d = density.density
                     detectTapGestures(

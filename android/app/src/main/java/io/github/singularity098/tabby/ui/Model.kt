@@ -33,6 +33,9 @@ class Model(val engine: Engine) {
      * another song, a new one): the dialog shows while it is set.
      */
     var pending: (() -> Unit)? by mutableStateOf(null)
+    /** Bumped when the SoundFonts to choose from change (a new folder). */
+    var soundfontTick: Int by mutableStateOf(0)
+        private set
     /** The file browser's folders (set in Settings). */
     var library: List<LibDirState> by mutableStateOf(engine.library())
         private set
@@ -92,6 +95,11 @@ class Model(val engine: Engine) {
     fun setSound(i: Int) {
         act("sound", i)
         if (i != 0) engine.originalError()?.let { toast = "The original music can't be played: $it" }
+    }
+
+    fun soundfontsChanged() {
+        soundfontTick++
+        refresh()
     }
 
     fun refreshLibrary() {

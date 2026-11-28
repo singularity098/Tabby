@@ -1192,6 +1192,23 @@ impl Engine {
         self.lock().s.choose_soundfont(Path::new(&path));
     }
 
+    /// Takes every SoundFont in this folder as the choices. False if it
+    /// isn't a folder.
+    pub fn set_soundfont_dir(&self, path: String) -> bool {
+        self.lock().s.set_soundfont_dir(Path::new(path.trim()))
+    }
+
+    /// The folder the SoundFonts are taken from.
+    pub fn soundfont_dir(&self) -> String {
+        self.lock()
+            .s
+            .settings
+            .soundfont_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
     /// The SoundFonts in the folder, by name.
     pub fn soundfonts(&self) -> Vec<String> {
         self.lock()
