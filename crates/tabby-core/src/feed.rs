@@ -242,7 +242,8 @@ fn run(shared: Arc<Shared>, path: PathBuf, sub: Option<u32>, rate: u32) {
         if st.seek.is_some() {
             continue;
         }
-        st.buf.extend(out.chunks_exact(2).map(|f| (f[0], f[1])));
+        st.buf
+            .extend(out.as_chunks::<2>().0.iter().map(|f| (f[0], f[1])));
         if st.buf.len() >= 2048 || ended {
             st.ready = true;
         }

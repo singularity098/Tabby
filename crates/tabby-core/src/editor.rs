@@ -1247,8 +1247,7 @@ impl Editor {
         };
         let on = times > 1;
         self.edit(|e| {
-            for m in a..=b {
-                let head = &mut e.doc.measures[m];
+            for (m, head) in e.doc.measures.iter_mut().enumerate().take(b + 1).skip(a) {
                 head.repeat_open = on && m == a;
                 head.repeat_close = if on && m == b { times - 1 } else { 0 };
             }
