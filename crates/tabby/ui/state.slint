@@ -1,5 +1,5 @@
 // What the window shows and what it asks of Rust, by area.
-import { TrackItem, RowItem, EffectRow, EffectItem, FxGroupItem, FileItem, Crumb, LibDir } from "types.slint";
+import { TrackItem, RowItem, EffectRow, EffectItem, FxGroupItem, FileItem, Crumb, LibDir, FretDot } from "types.slint";
 
 // The tab and the editor.
 export global Edit {
@@ -216,13 +216,23 @@ export global Transport {
     callback set-sound(int);
 }
 
+// The fretboard under the edit bar (as Chippy has): the cursor's track,
+// the notes of the bar playing, the ones sounding lit. Hidden at first,
+// each time Tabby starts.
+export global Fret {
+    in-out property <bool> shown;
+    // The track has strings (a drum track has none to show).
+    in property <bool> available;
+    // String names, lowest first, and how many frets to draw.
+    in property <[string]> strings;
+    in property <int> frets: 12;
+    in property <[FretDot]> dots;
+    callback toggle();
+}
+
 // Files and the song's details.
 export global Files {
     in property <[string]> recent;
-    // Importing a file holding several tunes: which one.
-    in property <[string]> tunes;
-    in-out property <bool> tunes-shown;
-    in property <string> tunes-file;
     in-out property <bool> info-shown;
     in property <string> title;
     in property <string> subtitle;
@@ -241,7 +251,6 @@ export global Files {
     callback export-text();
     callback print();
     callback open-recent(int);
-    callback pick-tune(int);
     callback set-info(string, string);
 }
 

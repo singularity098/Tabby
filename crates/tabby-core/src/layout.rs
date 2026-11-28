@@ -102,6 +102,9 @@ pub struct BarBox {
     pub number: String,
     /// Shown where it changes: "3/4".
     pub sig: String,
+    /// Where the time signature's numerals are centred across (in the
+    /// same column on the staff and the tab).
+    pub sig_x: f32,
     pub repeat_open: bool,
     /// Times played, where a repeat closes ("x3"), else empty.
     pub repeat_close: String,
@@ -688,6 +691,7 @@ pub fn layout(
                 measure: m,
                 number: (m + 1).to_string(),
                 sig,
+                sig_x: first_beat - 11.0,
                 repeat_open: head.repeat_open,
                 repeat_close: if head.repeat_close > 0 {
                     format!("x{}", head.repeat_close as u32 + 1)

@@ -2,7 +2,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton, PlayButton, Scrubber, Dropdown, ToolButton, Tip } from "widgets.slint";
-import { Tracks, Transport, Edit } from "state.slint";
+import { Tracks, Transport, Edit, Fret } from "state.slint";
 
 // A track's chip: its icon, name and what it is, with mute and solo.
 component TrackChip inherits Rectangle {
@@ -257,6 +257,7 @@ export component TransportBar inherits Rectangle {
                 IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; tip: "The bar after (Page Down)"; clicked => { Transport.next-bar(); } }
                 Rectangle { width: 10px; }
                 IconButton { y: (parent.height - self.height) / 2; icon: Icons.loop-line; active: Transport.looping; tip: "Loop the selected bars (or the cursor's bar) (Ctrl+L)"; clicked => { Transport.toggle-loop(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.fretboard-line; icon-solid: Icons.fretboard-solid; active: Fret.shown; enabled: Fret.available; tip: Fret.shown ? "Hide the fretboard" : "Show the fretboard: the notes of the bar playing on a guitar's neck, the ones sounding lit"; clicked => { Fret.toggle(); } }
                 IconButton { y: (parent.height - self.height) / 2; icon: Icons.eye-line; icon-solid: Icons.eye-solid; active: Transport.follow; tip: Transport.follow ? "Following the playing: the tab scrolls along (click to stop)" : "Follow the playing: the cursor and the tab go along with it"; clicked => { Transport.toggle-follow(); } }
             }
 

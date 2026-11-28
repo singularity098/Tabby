@@ -13,9 +13,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import io.github.singularity098.tabby.ui.Host
 import io.github.singularity098.tabby.ui.Model
@@ -43,8 +40,6 @@ class MainActivity : ComponentActivity(), Host {
     /** The document the song came from (or was last saved to), and its name. */
     private var document: Uri? = null
     private var documentName: String? = null
-    private var tunes by mutableStateOf<List<String>?>(null)
-    private var tunesFile: File? = null
     private var saveExt = "gp5"
 
     private val openDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -102,11 +97,7 @@ class MainActivity : ComponentActivity(), Host {
         model = Model(engine)
         setContent {
             TabbyTheme(lookNamed(model.panel.theme)) {
-                TabbyRoot(model, this, tunes) { pick ->
-                    val f = tunesFile
-                    tunes = null
-                    if (pick != null && f != null) importTune(f, pick)
-                }
+                TabbyRoot(model, this)
             }
         }
         if (savedInstanceState == null) intent?.data?.let { open(it, import = false) }
@@ -180,10 +171,9 @@ class MainActivity : ComponentActivity(), Host {
                 val list = withContext(Dispatchers.IO) { runCatching { engine.tunes(path) }.getOrDefault(emptyList()) }
                 model.busy = false
                 if (list.size > 1) {
-                    tunesFile = file
-                    tunes = list
+                    showTunes(file, list.size)
                 } else {
-                    importTune(file, -1)
+                    model.guard { importTune(file, -1L) }
                 }
             }
             3 -> model.toast = "Tabby can't open $name"
@@ -270,10 +260,9 @@ class MainActivity : ComponentActivity(), Host {
                 val list = withContext(Dispatchers.IO) { runCatching { engine.tunes(copy.absolutePath) }.getOrDefault(emptyList()) }
                 model.busy = false
                 if (list.size > 1) {
-                    tunesFile = copy
-                    tunes = list
+                    showTunes(copy, list.size)
                 } else {
-                    importTune(copy, -1)
+                    importTune(copy, -1L)
                 }
                 return@launch
             }
@@ -296,11 +285,21 @@ class MainActivity : ComponentActivity(), Host {
         }
     }
 
-    private fun importTune(file: File, index: Int) {
+    /** A file holding several tunes: the file browser lists them, to pick one. */
+    private fun showTunes(file: File, count: Int) {
+        model.browseTo = file.absolutePath
+        model.toast = "${file.name} holds $count tunes: tap one to import it"
+    }
+
+    override fun importTune(path: String, sub: Long) = importTune(File(path), sub)
+    override fun privateRoot(): String = cacheDir.absolutePath
+
+    /** Imports tune `sub` (-1: the file's own) of a MIDI file or chiptune. */
+    private fun importTune(file: File, sub: Long) {
         lifecycleScope.launch {
             model.busy = true
             model.toast = "Importing ${file.name}…"
-            val error = withContext(Dispatchers.IO) { runCatching { engine.importFile(file.absolutePath, index) }.exceptionOrNull() }
+            val error = withContext(Dispatchers.IO) { runCatching { engine.importFile(file.absolutePath, sub) }.exceptionOrNull() }
             model.busy = false
             if (error != null) {
                 model.toast = why(error) ?: "Couldn't import ${file.name}"

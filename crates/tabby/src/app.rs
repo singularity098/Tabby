@@ -8,15 +8,15 @@ use std::time::{Duration as StdDuration, Instant};
 
 use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use tabby_core::files::{self, Kind, Tune};
+use tabby_core::files::{self, Kind};
 use tabby_core::layout::{self, Layout, Style};
 use tabby_core::settings::Settings;
 use tabby_core::tablature::doc::{self as tdoc, Duration, DYNAMICS};
 use tabby_core::{Editor, Effect, NoteRef, Session, GM_PROGRAMS, TUNINGS};
 
 use crate::{
-    Browser, Crumb, Edit, EffectItem, EffectRow, FileItem, Files, FxGroupItem, LibDir, MainWindow,
-    Prefs, RowItem, Theme, TrackItem, Tracks, Transport,
+    Browser, Crumb, Edit, EffectItem, EffectRow, FileItem, Files, Fret, FretDot, FxGroupItem,
+    LibDir, MainWindow, Prefs, RowItem, Theme, TrackItem, Tracks, Transport,
 };
 
 fn ss(s: impl AsRef<str>) -> SharedString {
@@ -94,7 +94,8 @@ pub struct App {
     entries: Vec<files::Entry>,
     shown: Vec<usize>,
     rows: Rc<VecModel<RowItem>>,
-    pending_tunes: Option<(PathBuf, Vec<Tune>)>,
+    /// The fretboard as last handed over (None: to hand over again).
+    fret: Option<tabby_core::fretboard::Board>,
     toast_until: Option<Instant>,
     timer: slint::Timer,
     busy: bool,
@@ -148,7 +149,7 @@ impl App {
             entries: Vec::new(),
             shown: Vec::new(),
             rows: Rc::new(VecModel::default()),
-            pending_tunes: None,
+            fret: None,
             toast_until: None,
             timer: slint::Timer::default(),
             busy: false,
@@ -600,6 +601,13 @@ impl App {
             a.s.set_count_in(on);
         });
         on!(app, p, on_toggle_follow, |a| a.s.follow = !a.s.follow);
+        let fr = ui.global::<Fret>();
+        on!(app, fr, on_toggle, |a| {
+            let ui = a.ui();
+            let f = ui.global::<Fret>();
+            f.set_shown(!f.get_shown());
+            a.fret = None;
+        });
         on!(app, p, on_cycle_soundfont, |a, d: i32| {
             a.s.cycle_soundfont(d);
             if !a.s.player.has_soundfont() {
@@ -637,17 +645,7 @@ impl App {
         on!(app, f, on_print, |a| a.print());
         on!(app, f, on_open_recent, |a, i: i32| {
             if let Some(p) = a.s.settings.recent.get(i as usize).cloned() {
-                if a.confirm_discard() {
-                    a.open_path(&p);
-                }
-            }
-        });
-        on!(app, f, on_pick_tune, |a, i: i32| {
-            a.ui().global::<Files>().set_tunes_shown(false);
-            if let Some((p, tunes)) = a.pending_tunes.take() {
-                if let Some(t) = tunes.get(i as usize) {
-                    a.import(p, t.sub);
-                }
+                a.open_path(&p);
             }
         });
         on!(
@@ -1018,9 +1016,6 @@ impl App {
     }
 
     fn open_dialog(&mut self, import: bool) {
-        if !self.confirm_discard() {
-            return;
-        }
         let mut d = rfd::FileDialog::new();
         if let Some(dir) = self.start_dir() {
             d = d.set_directory(dir);
@@ -1047,35 +1042,37 @@ impl App {
         }
     }
 
+    /// Opens a tab file or imports anything else, asking first about the
+    /// song's changes; a file holding several tunes is gone into in the
+    /// browser instead, to pick one.
     fn open_path(&mut self, p: &Path) {
         match files::kind(p) {
             Kind::Import => match files::tunes(p) {
+                // Several tunes: the browser goes into the file, listing
+                // them, to import one (and switch between them).
                 Ok(tunes) if tunes.len() > 1 => {
-                    let ui = self.ui();
-                    let f = ui.global::<Files>();
-                    f.set_tunes(strings_model(
-                        tunes
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| {
-                                let len = t
-                                    .length_ms
-                                    .map(|ms| format!("  ({}:{:02})", ms / 60_000, ms / 1000 % 60))
-                                    .unwrap_or_default();
-                                format!("{}. {}{len}", i + 1, t.title)
-                            })
-                            .collect(),
-                    ));
-                    f.set_tunes_file(ss(p
-                        .file_name()
-                        .map(|n| n.to_string_lossy())
-                        .unwrap_or_default()));
-                    f.set_tunes_shown(true);
-                    self.pending_tunes = Some((p.to_path_buf(), tunes));
+                    self.ui().global::<Browser>().set_open(true);
+                    self.s.settings.browser_open = true;
+                    self.browser_go(Some(p.to_path_buf()));
+                    self.toast(
+                        &format!(
+                            "{} holds {} tunes: double-click one in the file browser to import it",
+                            p.file_name()
+                                .map(|n| n.to_string_lossy())
+                                .unwrap_or_default(),
+                            tunes.len()
+                        ),
+                        false,
+                    );
                 }
-                Ok(tunes) => self.import(p.to_path_buf(), tunes.first().and_then(|t| t.sub)),
+                Ok(tunes) => {
+                    if self.confirm_discard() {
+                        self.import(p.to_path_buf(), tunes.first().and_then(|t| t.sub));
+                    }
+                }
                 Err(e) => self.toast(&e.to_string(), true),
             },
+            _ if !self.confirm_discard() => {}
             _ => match self.s.open(p) {
                 Ok(()) => {
                     self.s.editor.cursor = tabby_core::Cursor::default();
@@ -1119,12 +1116,9 @@ impl App {
                 a.busy = false;
                 match result {
                     Ok((doc, original)) => {
-                        a.s.editor.load(doc);
-                        a.s.set_original(original);
-                        a.s.path = None;
-                        a.s.imported_from = Some(p.clone());
                         // Unchanged, it's not worth asking to save.
-                        a.s.editor.dirty = false;
+                        a.s.imported(doc, original, &p, sub);
+                        a.s.editor.cursor = tabby_core::Cursor::default();
                         a.s.settings.add_recent(&p);
                         a.s.settings.save();
                         a.s.stop();
@@ -1137,6 +1131,8 @@ impl App {
                     }
                     Err(e) => a.toast(&e, true),
                 }
+                // The tune imported marked in the browser.
+                a.filter_browser();
                 a.sync();
             });
         });
@@ -1318,12 +1314,17 @@ impl App {
                         3
                     } else if e.dir {
                         0
+                    } else if e.tune.is_some() {
+                        4
                     } else if e.kind == Kind::Import {
                         2
                     } else {
                         1
                     },
-                    current: open == Some(&e.path),
+                    current: match e.tune {
+                        Some(sub) => self.s.is_tune(&e.path, sub),
+                        None => open == Some(&e.path),
+                    },
                     detail: if in_results {
                         let parent = e.path.parent().unwrap_or(&root);
                         ss(parent
@@ -1339,10 +1340,6 @@ impl App {
         if b.get_selected() >= items.len() as i32 {
             b.set_selected(-1);
         }
-        let (dirs, tabs) = (
-            self.entries.iter().filter(|e| e.dir).count(),
-            self.entries.iter().filter(|e| !e.dir).count(),
-        );
         if self.in_results {
             let n = self.entries.len();
             b.set_status(ss(format!(
@@ -1356,11 +1353,7 @@ impl App {
                 }
             )));
         } else if b.get_status().is_empty() || !self.entries.is_empty() {
-            b.set_status(ss(format!(
-                "{dirs} folder{}, {tabs} file{}",
-                if dirs == 1 { "" } else { "s" },
-                if tabs == 1 { "" } else { "s" }
-            )));
+            b.set_status(ss(files::listing_status(&self.entries)));
         }
         b.set_items(ModelRc::new(VecModel::from(items)));
     }
@@ -1547,7 +1540,15 @@ impl App {
         };
         if e.dir {
             self.browser_go(Some(e.path));
-        } else if self.confirm_discard() {
+        } else if let Some(sub) = e.tune {
+            // One of a file's tunes: imported, unless it is the one open
+            // (unchanged). Unchanged, the song open isn't asked about.
+            if (self.s.editor.dirty || !self.s.is_tune(&e.path, sub)) && self.confirm_discard() {
+                self.import(e.path, sub);
+            }
+        } else {
+            // (Which asks about changes, unless it only goes into a file
+            // of tunes.)
             self.open_path(&e.path);
             self.filter_browser();
         }
@@ -1909,6 +1910,44 @@ impl App {
         self.sync_files();
         self.sync_transport();
         self.sync_prefs();
+        self.sync_fretboard();
+    }
+
+    /// The fretboard: whether the cursor's track can be shown on it, and
+    /// (shown) the notes of the bar playing, when they changed.
+    fn sync_fretboard(&mut self) {
+        let ui = self.ui();
+        let f = ui.global::<Fret>();
+        let track = self.s.editor.track();
+        f.set_available(!track.drums && !track.strings.is_empty());
+        if !f.get_shown() {
+            self.fret = None;
+            return;
+        }
+        let board = self.s.fretboard().unwrap_or_default();
+        if self.fret.as_ref() == Some(&board) {
+            return;
+        }
+        let same_neck = self
+            .fret
+            .as_ref()
+            .is_some_and(|b| b.strings == board.strings && b.frets == board.frets);
+        if !same_neck {
+            f.set_strings(strings_model(board.strings.clone()));
+            f.set_frets(board.frets as i32);
+        }
+        let dots: Vec<FretDot> = board
+            .dots
+            .iter()
+            .map(|d| FretDot {
+                string: d.string as i32,
+                fret: d.fret as i32,
+                name: ss(&d.name),
+                now: d.now,
+            })
+            .collect();
+        f.set_dots(ModelRc::new(VecModel::from(dots)));
+        self.fret = Some(board);
     }
 
     fn sync_cursor(&mut self, following: bool) {
@@ -2336,5 +2375,6 @@ impl App {
             self.sync_cursor(true);
             self.sync_panel();
         }
+        self.sync_fretboard();
     }
 }

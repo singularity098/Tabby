@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.singularity098.tabby.core.Engine
 import io.github.singularity098.tabby.core.Frame
+import io.github.singularity098.tabby.core.FretBoard
 import io.github.singularity098.tabby.core.LibDirState
 import io.github.singularity098.tabby.core.Panel
 import io.github.singularity098.tabby.core.TabDraw
@@ -36,6 +37,19 @@ class Model(val engine: Engine) {
     /** Bumped when the SoundFonts to choose from change (a new folder). */
     var soundfontTick: Int by mutableStateOf(0)
         private set
+    /**
+     * The fretboard under the edit banner (as Chippy has): shown (hidden
+     * each time Tabby starts), and what it shows (null: the cursor's track
+     * is drums, with no strings to show).
+     */
+    var fretShown: Boolean by mutableStateOf(false)
+    var board: FretBoard? by mutableStateOf(null)
+        private set
+    /**
+     * A file holding several tunes, opened: the file browser goes into it
+     * (opening), listing them to import one. Taken by the browser.
+     */
+    var browseTo: String? by mutableStateOf(null)
     /** The file browser's folders (set in Settings). */
     var library: List<LibDirState> by mutableStateOf(engine.library())
         private set
@@ -126,6 +140,7 @@ class Model(val engine: Engine) {
                 tabStamp = stamp
             }
         }
+        board = engine.fretboard()
         val c = Triple(panel.cursorRow, panel.cursorX, panel.cursorY)
         val row = panel.cursorRow
         if ((c != lastCursor && !following) || row != lastRow) reveal++
@@ -138,5 +153,6 @@ class Model(val engine: Engine) {
         val f = engine.frame()
         frame = f
         if (f.moved) refresh(following = true)
+        else if (fretShown) board = engine.fretboard()
     }
 }

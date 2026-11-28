@@ -1,7 +1,8 @@
 // The file browser down the left, as in Chippy: the folders added (one
 // tap apart), the folder shown with its path, and what's in it that Tabby
 // reads. Double-clicking a tab file opens it; a MIDI file or chiptune is
-// imported.
+// imported. A file holding several tunes (an NSF) is gone into like a
+// folder, listing them, and a tune double-clicked is imported.
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { IconButton, TextField, Tip, Chip } from "widgets.slint";
@@ -33,8 +34,8 @@ component FileRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 18px;
             height: 18px;
-            line: root.item.kind == 0 ? Icons.folder-line : root.item.kind == 3 ? Icons.archive-line : root.item.kind == 1 ? Icons.guitar-line : Icons.chip-line;
-            solid: root.item.kind == 2 ? Icons.chip-solid : "";
+            line: root.item.kind == 0 ? Icons.folder-line : root.item.kind == 3 ? Icons.archive-line : root.item.kind == 1 ? Icons.guitar-line : root.item.kind == 4 ? Icons.note-line : Icons.chip-line;
+            solid: root.item.kind == 2 ? Icons.chip-solid : root.item.kind == 4 ? Icons.note-solid : "";
             weight: 1.6;
             tint: root.item.kind == 0 || root.item.kind == 3 ? Theme.paint-a : root.item.kind == 1 ? Theme.paint-b : Theme.paint-c;
         }
@@ -62,7 +63,7 @@ component FileRow inherits Rectangle {
         double-clicked => { root.activate(); }
     }
     Tip {
-        text: root.item.kind == 1 ? "Double-click to open" : root.item.kind == 2 ? "Double-click to import as tab" : root.item.kind == 3 ? "Double-click to look inside" : "";
+        text: root.item.kind == 1 ? "Double-click to open" : root.item.kind == 2 ? "Double-click to import as tab" : root.item.kind == 3 ? "Double-click to look inside" : root.item.kind == 4 ? "Double-click to import this tune as tab" : "";
         hover: touch.has-hover && root.item.kind > 0;
         pressed: touch.pressed;
     }

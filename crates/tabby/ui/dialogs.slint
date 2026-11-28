@@ -1,9 +1,7 @@
-import { ScrollView } from "std-widgets.slint";
-// Dialogs over the window: the tune to import from a file holding
-// several, and the song's details.
+// Dialogs over the window: the song's details.
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { IconButton, BigButton, TextField, MenuItem } from "widgets.slint";
+import { IconButton, BigButton, TextField } from "widgets.slint";
 import { Files } from "state.slint";
 
 component Modal inherits Rectangle {
@@ -45,26 +43,6 @@ component Modal inherits Rectangle {
                     IconButton { icon: Icons.close; tip: "Close (Esc)"; clicked => { root.close(); } }
                 }
                 @children
-            }
-        }
-    }
-}
-
-export component TuneDialog inherits Modal {
-    heading: "Import which tune of " + Files.tunes-file + "?";
-    close => { Files.tunes-shown = false; }
-    Text {
-        text: "Its notes are worked out by playing it through: a long tune takes a moment.";
-        color: Theme.text-dim;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
-    }
-    ScrollView {
-        VerticalLayout {
-            alignment: start;
-            for t[i] in Files.tunes: MenuItem {
-                text: t;
-                clicked => { Files.pick-tune(i); }
             }
         }
     }

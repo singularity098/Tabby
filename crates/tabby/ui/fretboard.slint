@@ -1,0 +1,130 @@
+// The fretboard (as Chippy shows one): a guitar's neck, the strings across
+// it (the highest on top, as in the tab), with the notes of the bar playing
+// on it: the ones sounding now lit, the rest dimmed, each with its name.
+import { Theme } from "theme.slint";
+import { Fret } from "state.slint";
+
+export component Fretboard inherits Rectangle {
+    property <int> strings: max(1, Fret.strings.length);
+    property <int> frets: max(1, Fret.frets);
+    property <length> names: 26px;
+    // Room left of the nut for open strings.
+    property <length> open: 30px;
+    property <length> neck-x: root.names + root.open;
+    property <length> neck-w: max(100px, root.width - root.neck-x - 8px);
+    property <length> fret-w: root.neck-w / root.frets;
+    property <length> top: 12px;
+    property <length> gap: min(24px, max(16px, (root.height - root.top - 26px) / max(1, root.strings - 1)));
+    property <length> neck-h: (root.strings - 1) * root.gap;
+    property <length> dot: min(22px, min(root.gap - 1px, root.fret-w - 3px));
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    // The neck.
+    Rectangle {
+        x: root.neck-x;
+        y: root.top - 6px;
+        width: root.neck-w;
+        height: root.neck-h + 12px;
+        border-radius: 4px;
+        background: Theme.surface-2;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+    // Inlays: one dot at 3, 5, 7, 9, 15, 17, 19 and 21, two at 12 and 24.
+    for f in [3, 5, 7, 9, 15, 17, 19, 21]: Rectangle {
+        visible: f <= root.frets;
+        x: root.neck-x + (f - 0.5) * root.fret-w - 4px;
+        y: root.top + root.neck-h / 2 - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.border-strong;
+    }
+    for f in [12, 24]: Rectangle {
+        visible: f <= root.frets;
+        x: root.neck-x + (f - 0.5) * root.fret-w - 4px;
+        y: root.top + root.neck-h / 2 - 4px;
+        width: 8px;
+        height: 8px;
+        Rectangle {
+            y: -root.gap;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.border-strong;
+        }
+        Rectangle {
+            y: root.gap;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.border-strong;
+        }
+    }
+    // The nut, the frets and their numbers.
+    Rectangle {
+        x: root.neck-x - 2px;
+        y: root.top - 6px;
+        width: 4px;
+        height: root.neck-h + 12px;
+        border-radius: 1px;
+        background: Theme.text-dim;
+    }
+    for f[i] in root.frets: Rectangle {
+        x: root.neck-x + (i + 1) * root.fret-w - 1px;
+        y: root.top - 6px;
+        width: 2px;
+        height: root.neck-h + 12px;
+        background: Theme.border-strong;
+        Text {
+            x: -root.fret-w / 2 - self.width / 2 + 1px;
+            y: parent.height + 3px;
+            text: i + 1;
+            color: Theme.text-faint;
+            font-size: Theme.font-small - 3px;
+        }
+    }
+    // The strings, highest on top, with their names.
+    for name[si] in Fret.strings: Rectangle {
+        property <length> sy: root.top + (root.strings - 1 - si) * root.gap;
+        Text {
+            x: 0;
+            y: parent.sy - self.height / 2;
+            width: root.names;
+            text: name;
+            color: Theme.text-faint;
+            font-size: Theme.font-small - 1px;
+            horizontal-alignment: center;
+        }
+        Rectangle {
+            x: root.names + 6px;
+            y: parent.sy - self.height / 2;
+            width: root.neck-x + root.neck-w - root.names - 6px;
+            height: si < 2 ? 2px : 1px;
+            background: Theme.text-faint;
+        }
+    }
+    // The notes: on the fret (or left of the nut, open), each named.
+    for d in Fret.dots: Rectangle {
+        property <length> cx: d.fret == 0 ? root.names + root.open / 2 : root.neck-x + (d.fret - 0.5) * root.fret-w;
+        x: self.cx - self.width / 2;
+        y: root.top + (root.strings - 1 - d.string) * root.gap - self.height / 2;
+        width: root.dot;
+        height: root.dot;
+        border-radius: self.width / 2;
+        background: d.now ? Theme.paint : #3a3a42;
+        border-width: 1px;
+        border-color: d.now ? Theme.paint-a : Theme.border-strong;
+        Text {
+            text: d.name;
+            color: d.now ? Theme.on-paint : Theme.text-dim;
+            font-size: d.name.character-count > 1 ? root.dot * 0.48 : root.dot * 0.58;
+            font-weight: Theme.regular;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

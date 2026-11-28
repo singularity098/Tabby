@@ -154,6 +154,13 @@ fn line(layer: Layer, x0: f32, y0: f32, x1: f32, y1: f32) -> Seg {
     }
 }
 
+/// Half the width a time signature's numerals take ("12/8": the wider
+/// number), drawn as on the staff (`sp` * 2.3 high), with a little room.
+fn sig_half_width(sig: &str, sp: f32) -> f32 {
+    let digits = sig.split('/').map(|s| s.chars().count()).max().unwrap_or(1) as f32;
+    digits * sp * 2.3 * 0.31 + 3.0
+}
+
 /// One row of [`paint`].
 pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
     let st = &l.style;
@@ -175,9 +182,30 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
     }
     if st.tab {
         spans.push((top, bottom, st.gap));
+        // The strings break for a time signature's numerals, as for a
+        // note's fret number, so they stand clear.
+        let mut breaks: Vec<(f32, f32)> = r
+            .bars
+            .iter()
+            .filter(|b| !b.sig.is_empty())
+            .map(|b| {
+                let half = sig_half_width(&b.sig, st.sp);
+                (b.sig_x - half, b.sig_x + half)
+            })
+            .collect();
+        breaks.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (s, name) in l.string_names.iter().enumerate() {
             let y = string_y(l, s as f32);
-            p.segs.push(line(Layer::Staff, st.label, y, end, y));
+            let mut from = st.label;
+            for &(a, b) in &breaks {
+                if a > from {
+                    p.segs.push(line(Layer::Staff, from, y, a, y));
+                }
+                from = from.max(b);
+            }
+            if end > from {
+                p.segs.push(line(Layer::Staff, from, y, end, y));
+            }
             if !name.is_empty() {
                 p.labels.push(Label {
                     kind: TextKind::StringName,
@@ -237,14 +265,22 @@ pub fn paint_row_of(l: &Layout, r: &Row) -> PaintedRow {
             text: b.number.clone(),
             until: 0.0,
         });
-        if !b.sig.is_empty() && st.tab {
-            p.labels.push(Label {
-                kind: TextKind::Signature,
-                x: b.x + if b.repeat_open { 14.0 } else { 4.0 },
-                y: top + 4.0,
-                text: b.sig.clone(),
-                until: 0.0,
-            });
+        // The time signature on the tab: its numerals stacked across the
+        // middle, as on the staff (and in its column).
+        if st.tab {
+            if let Some((n, d)) = b.sig.split_once('/') {
+                let mid = (top + bottom) / 2.0;
+                let off = ((bottom - top) * 0.22).max(st.sp * 0.9);
+                for (text, y) in [(n, mid - off), (d, mid + off)] {
+                    p.labels.push(Label {
+                        kind: TextKind::StaffSig,
+                        x: b.sig_x,
+                        y,
+                        text: text.to_string(),
+                        until: 0.0,
+                    });
+                }
+            }
         }
         if !b.tempo.is_empty() {
             p.labels.push(Label {
