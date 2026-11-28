@@ -142,11 +142,15 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
                 .horizontalScroll(rememberScrollState(), reverseScrolling = true)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         ) {
-            folder?.crumbs?.forEachIndexed { i, c ->
-                if (i > 1) Text("/", color = TextFaint, fontSize = 13.sp)
-                val last = i == folder!!.crumbs.size - 1
+            // Below the shared storage, it is `~` (as home is in a shell).
+            val all = folder?.crumbs.orEmpty()
+            val root = host.storageRoot()
+            val from = all.indexOfFirst { it.path == root }.coerceAtLeast(0)
+            all.drop(from).forEachIndexed { i, c ->
+                if (i > if (from > 0) 0 else 1) Text("/", color = TextFaint, fontSize = 13.sp)
+                val last = i == all.size - from - 1
                 Text(
-                    c.label,
+                    if (from > 0 && i == 0) "~" else c.label,
                     color = if (last) look.text else look.textDim,
                     fontSize = 13.sp,
                     modifier = Modifier.clickable { path = c.path }.padding(horizontal = 4.dp),

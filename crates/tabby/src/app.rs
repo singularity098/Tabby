@@ -799,12 +799,7 @@ impl App {
         });
         on!(app, pr, on_add_lib_dir, |a, t: SharedString| {
             let t = t.trim();
-            let p = match t.strip_prefix("~/") {
-                Some(rest) => std::env::var_os("HOME")
-                    .map(|h| PathBuf::from(h).join(rest))
-                    .unwrap_or_else(|| PathBuf::from(t)),
-                None => PathBuf::from(t),
-            };
+            let p = files::untilde(t);
             if p.is_dir() {
                 a.add_lib_dir(p);
             } else if !t.is_empty() {
@@ -1023,7 +1018,7 @@ impl App {
             .settings
             .last_dir
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(files::home)
     }
 
     fn open_dialog(&mut self, import: bool) {
@@ -1389,7 +1384,7 @@ impl App {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| d.to_string_lossy().into_owned())),
-                path: ss(d.to_string_lossy()),
+                path: ss(files::tilde(d)),
                 current: cur.starts_with(d),
                 home: self.s.settings.browser_home.as_ref() == Some(d),
             })
@@ -1397,8 +1392,8 @@ impl App {
         b.set_dirs(ModelRc::new(VecModel::from(dirs.clone())));
         let pr = ui.global::<Prefs>();
         pr.set_lib_dirs(ModelRc::new(VecModel::from(dirs)));
-        pr.set_browser_dir(ss(cur.to_string_lossy()));
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        pr.set_browser_dir(ss(files::tilde(&cur)));
+        let home = files::home();
         let mut crumbs = Vec::new();
         let mut p = Some(cur.as_path());
         while let Some(d) = p {
@@ -1432,7 +1427,7 @@ impl App {
             .clone()
             .filter(|d| d.is_dir())
             .or_else(|| st.library.iter().find(|d| d.is_dir()).cloned())
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(files::home)
     }
 
     fn add_lib_dir(&mut self, dir: PathBuf) {
@@ -2187,7 +2182,7 @@ impl App {
                 .settings
                 .recent
                 .iter()
-                .map(|p| p.to_string_lossy().into_owned())
+                .map(|p| files::tilde(p))
                 .collect(),
         ));
     }
@@ -2249,7 +2244,7 @@ impl App {
             .settings
             .soundfont_dir
             .as_ref()
-            .map(|d| d.to_string_lossy().into_owned())
+            .map(|d| files::tilde(d))
             .unwrap_or_default()));
         let fonts = self.s.settings.soundfonts();
         let cur = self.s.settings.soundfont_path();

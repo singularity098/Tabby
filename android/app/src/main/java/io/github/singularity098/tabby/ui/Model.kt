@@ -113,7 +113,9 @@ class Model(val engine: Engine) {
      */
     fun refresh(following: Boolean = false) {
         panel = engine.view()
-        if (width > 0) tab = engine.tab(width)
+        // Following the playing moves only the cursor, which isn't part of
+        // the tab drawn: it isn't laid out and handed over again each beat.
+        if (width > 0 && (!following || tab == null)) tab = engine.tab(width)
         val c = Triple(panel.cursorRow, panel.cursorX, panel.cursorY)
         val row = panel.cursorRow
         if ((c != lastCursor && !following) || row != lastRow) reveal++

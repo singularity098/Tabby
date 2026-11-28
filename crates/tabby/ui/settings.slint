@@ -3,7 +3,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton, Toggle, Chip, SectionTitle, SettingRow, Stepper, BigButton, Dropdown, TextField } from "widgets.slint";
-import { Prefs } from "state.slint";
+import { Prefs, Edit } from "state.slint";
 
 component Card inherits Rectangle {
     background: Theme.surface-2;
@@ -148,6 +148,22 @@ export component SettingsPanel inherits Rectangle {
                         label: "Tab zoom";
                         detail: "How big the tab and its pages are drawn (Ctrl+wheel over the tab)";
                         Stepper { text: Prefs.tab-size; step(d) => { Prefs.tab-size-step(d); } }
+                    }
+                    SettingRow {
+                        label: "View";
+                        detail: "Screen: rows as wide as the window; page: the song on pages, with its title, as it prints";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for v[i] in ["Screen", "Page"]: Chip { text: v; selected: Edit.view-mode == i; clicked => { Edit.set-view-mode(i); } }
+                        }
+                    }
+                    SettingRow {
+                        label: "Notation";
+                        detail: "Standard notation, tab, or both";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for v[i] in ["Staff and tab", "Tab only", "Staff only"]: Chip { text: v; selected: Edit.notation == i; clicked => { Edit.set-notation(i); } }
+                        }
                     }
                     SettingRow {
                         label: "Dark pages";

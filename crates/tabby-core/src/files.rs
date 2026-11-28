@@ -24,6 +24,45 @@ pub enum Kind {
     Unknown,
 }
 
+/// The user's home folder (`HOME`, or `USERPROFILE` on Windows).
+pub fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// `path` for showing, with the home folder written `~`, as a shell does.
+pub fn tilde(path: &Path) -> String {
+    tilde_from(path, home().as_deref())
+}
+
+/// `path` with `home` written `~`.
+pub fn tilde_from(path: &Path, home: Option<&Path>) -> String {
+    if let Some(rest) = home.and_then(|h| path.strip_prefix(h).ok()) {
+        if rest.as_os_str().is_empty() {
+            return "~".into();
+        }
+        return format!("~{}{}", std::path::MAIN_SEPARATOR, rest.to_string_lossy());
+    }
+    path.to_string_lossy().into_owned()
+}
+
+/// A path typed (or shown) with `~` for the home folder, made whole.
+pub fn untilde(text: &str) -> PathBuf {
+    let t = text.trim();
+    let rest = if t == "~" {
+        Some("")
+    } else {
+        t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\"))
+    };
+    match (rest, home()) {
+        (Some(""), Some(h)) => h,
+        (Some(rest), Some(h)) => h.join(rest),
+        _ => PathBuf::from(t),
+    }
+}
+
 /// The extensions opened.
 pub fn open_extensions() -> Vec<&'static str> {
     doc::READS.to_vec()
@@ -213,6 +252,15 @@ pub fn stem(p: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn home_is_a_tilde() {
+        let h = Path::new("/home/me");
+        assert_eq!(tilde_from(Path::new("/home/me/Tabs/a.gp5"), Some(h)), format!("~{}Tabs/a.gp5", std::path::MAIN_SEPARATOR));
+        assert_eq!(tilde_from(Path::new("/home/me"), Some(h)), "~");
+        assert_eq!(tilde_from(Path::new("/home/meow/x"), Some(h)), "/home/meow/x");
+        assert_eq!(tilde_from(Path::new("/srv/x"), None), "/srv/x");
+    }
+
     use super::*;
 
     #[test]

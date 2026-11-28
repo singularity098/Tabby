@@ -51,8 +51,9 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   the title over them too), or the song on A4 or Letter pages with its
   title, artist, writers and tuning on the first page and page numbers, as
   it prints (Print opens the pages as a PDF; Save as can write the PDF).
-  The pages are drawn dark by default (the moon button, or Settings,
-  makes them white); they always print on white.
+  The view, the notation shown and dark or white pages are set in
+  Settings. The pages are drawn dark by default; they always print on
+  white.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
   effect heard as well as MIDI allows (bends, slides and vibrato as pitch
   bends, hammer-ons softer, palm mutes and staccato shorter...).
@@ -84,7 +85,8 @@ left, clicking the speedometer for 100% again; the metronome, count-in,
 stop, previous bar, play, next bar, loop and follow in the middle; and
 the original music or SoundFont and the volume on the right). The
 settings (the SoundFont folder, the file browser's folders, the theme,
-dark pages, the paper, the tab's zoom, the window's zoom) slide in from
+the view (screen or pages; staff and tab, or either alone), dark pages,
+the paper, the tab's zoom, the window's zoom) slide in from
 the gear in the title bar. Ctrl+wheel
 over the tab zooms it (its pages fit the width at 100%). The window opens
 where it was last time, as big as it was, maximised if it was.
@@ -114,19 +116,23 @@ doesn't ask to be saved until it is edited. Typing works as in Guitar Pro:
 | Ctrl+N/O/I/S, Ctrl+Shift+S, Ctrl+P | new, open, import, save; save as; print |
 | F11, Ctrl+plus/minus/0, Ctrl+wheel | fullscreen; zoom everything; zoom the tab |
 
-On Android the edit bar under the tracks scrolls sideways, as the desktop's
-does: the cursor's arrows and a fret keypad, the view (screen or pages;
-staff and tab, or either alone; dark or white pages), note values, effects,
-beat and bar. Choices that exclude each other are lists: tap one, or press
-and slide to an item and let go. Tap the tab to move the cursor (and the
-playing, while it plays), long-press to select bars, double-tap to play from
-there; a bar too wide for the screen scrolls sideways; with **Pick notes**
-on, taps pick notes out and a drag draws a box round them. The folder button
-at the left of the title bar slides the file browser in from the left (it
-asks for "All files access", as Chippy does; its folders are set in
-Settings; it goes into archives too, and its edge drags wider), and the
-button at the right slides Settings in from the right; both can be swiped in
-from their edge and swiped away. The **Track…** button holds the track's
+On Android the edit bar under the tracks has two rows, each scrolling
+sideways: the first puts notes in (the cursor's arrows, the fret keypad,
+note values and the **Effects** menu, which holds the note's and the beat's
+effects), the second edits the note, the beat, the bar and the song. Press
+and hold **0–9** and a keypad shows: slide to a number and let go; a tap
+keeps the keypad open for tapping numbers (two quickly: 10–24). Choices that
+exclude each other are lists: tap one, or press and slide to an item and let
+go. The tab pans freely in every direction (a fling glides on). Tap it to
+move the cursor (and the playing, while it plays), long-press to select
+bars, double-tap to play from there; with **Pick notes** on, taps pick notes
+out and a drag draws a box round them. The folder button at the left of the
+title bar slides the file browser in from the left (it asks for "All files
+access", as Chippy does; its folders are set in Settings; it goes into
+archives too), and the button at the right slides Settings in from the right
+(the view, the notation and dark pages are there); both cover nearly the
+whole screen, the transport too, can be swiped in from their edge and
+swiped away. The **Track…** button holds the track's
 sound, tuning and merging, Save as writes the pages as a PDF too, opening
 another song over changes asks about saving them first, and the transport
 has the same seek bar, speed, centred play button, original music and

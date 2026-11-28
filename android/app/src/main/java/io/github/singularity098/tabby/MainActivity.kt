@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity(), Host {
             val ok = withContext(Dispatchers.IO) { engine.setSoundfontDir(path) }
             model.busy = false
             if (!ok) {
-                model.toast = "$path isn't a folder"
+                model.toast = "${io.github.singularity098.tabby.ui.tilde(path, storageRoot())} isn't a folder"
             } else if (engine.soundfonts().isEmpty()) {
                 model.toast = "There are no SF2 files in that folder"
             }

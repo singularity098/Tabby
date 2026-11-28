@@ -3,9 +3,6 @@ package io.github.singularity098.tabby.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +106,8 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                 onFiles = { browserOpen = !browserOpen; if (browserOpen) settings = false },
                 onSettings = { settings = !settings; if (settings) browserOpen = false },
             )
+            // The panels slide in over everything below the title bar, the
+            // transport too, nearly as wide as the screen.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.fillMaxSize()) {
                     TrackBar(model)
@@ -130,43 +128,23 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                     ) {
                         TabCanvas(model, Modifier.fillMaxSize())
                     }
+                    Transport(model)
                 }
-                // The file browser, from the left edge, as wide as its edge
-                // is dragged (for long names), and kept so.
-                val density = LocalDensity.current
-                var browserWidth by remember { mutableStateOf(model.panel.browserWidth.coerceAtLeast(300f)) }
-                val widest = maxWidth.value * 0.97f - 18f
+                val panelWidth = maxOf(maxWidth - 36.dp, minOf(maxWidth, 280.dp))
+                // The file browser, from the left edge.
                 SideDrawer(
                     open = browserOpen,
                     onOpenChange = { browserOpen = it; if (it) settings = false },
                     right = false,
-                    width = (browserWidth.coerceIn(240f, widest.coerceAtLeast(240f)) + 18f).dp,
+                    width = panelWidth,
                 ) {
-                    Row(Modifier.fillMaxSize()) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
-                                .background(Popup),
-                        ) {
-                            BrowserPanel(model, host, onClose = { browserOpen = false }, modifier = Modifier.fillMaxSize())
-                        }
-                        Box(
-                            Modifier
-                                .width(18.dp)
-                                .fillMaxHeight()
-                                .draggable(
-                                    orientation = Orientation.Horizontal,
-                                    state = rememberDraggableState { d ->
-                                        browserWidth = (browserWidth.coerceIn(240f, widest.coerceAtLeast(240f)) + d / density.density).coerceIn(240f, widest.coerceAtLeast(240f))
-                                    },
-                                    onDragStopped = { model.act("browser-width", browserWidth.toInt()) },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(Modifier.width(4.dp).height(56.dp).clip(RoundedCornerShape(2.dp)).background(look.paintB.copy(alpha = 0.7f)))
-                        }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                            .background(Popup),
+                    ) {
+                        BrowserPanel(model, host, onClose = { browserOpen = false }, modifier = Modifier.fillMaxSize())
                     }
                 }
                 // Settings, from the right edge.
@@ -174,7 +152,7 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                     open = settings,
                     onOpenChange = { settings = it; if (it) browserOpen = false },
                     right = true,
-                    width = minOf(maxWidth * 0.92f, 380.dp),
+                    width = panelWidth,
                 ) {
                     Box(
                         Modifier
@@ -187,7 +165,6 @@ fun TabbyRoot(model: Model, host: Host, tunes: List<String>?, onTune: (Int?) -> 
                     }
                 }
             }
-            Transport(model)
         }
 
         model.toast?.let {
@@ -451,6 +428,27 @@ private fun Transport(model: Model) {
     }
 }
 
+/**
+ * `path` for showing, with the device's shared storage (where the file
+ * browser starts: the user's own files) written `~`, as a shell writes home.
+ */
+fun tilde(path: String, home: String): String = when {
+    home.isEmpty() -> path
+    path == home -> "~"
+    path.startsWith("$home/") -> "~" + path.substring(home.length)
+    else -> path
+}
+
+/** A path typed with `~` (see [tilde]) made whole. */
+fun untilde(text: String, home: String): String {
+    val t = text.trim()
+    return when {
+        t == "~" -> home
+        t.startsWith("~/") -> home + t.substring(1)
+        else -> t
+    }
+}
+
 /** Settings, in the panel from the right edge. */
 @Composable
 private fun SettingsPanel(model: Model, host: Host, onClose: () -> Unit) {
@@ -475,8 +473,10 @@ private fun SettingsPanel(model: Model, host: Host, onClose: () -> Unit) {
                 color = TextFaint,
                 fontSize = 12.sp,
             )
-            Field(folder, "Folder: /storage/emulated/0/SoundFonts", Modifier.fillMaxWidth()) {
-                if (it.isNotBlank() && it.trim() != folder) host.setSoundfontFolder(it.trim())
+            val root = host.storageRoot()
+            Field(tilde(folder, root), "Folder: ~/SoundFonts", Modifier.fillMaxWidth()) {
+                val dir = untilde(it, root)
+                if (dir.isNotBlank() && dir != folder) host.setSoundfontFolder(dir)
             }
             ToolButton("Choose the SoundFont folder…", modifier = Modifier.fillMaxWidth()) { host.chooseSoundfontFolder() }
             if (!host.hasFileAccess()) {
@@ -490,9 +490,20 @@ private fun SettingsPanel(model: Model, host: Host, onClose: () -> Unit) {
                     for (l in row) ToolButton(l.name, active = l.name == p.theme, modifier = Modifier.weight(1f)) { model.act("theme", 0, l.name) }
                 }
             }
+            Text("VIEW", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
+            ButtonRow {
+                ToolButton("Screen", active = p.viewMode == 0, modifier = Modifier.weight(1f)) { model.act("view-mode", 0) }
+                ToolButton("Pages", active = p.viewMode == 1, modifier = Modifier.weight(1f)) { model.act("view-mode", 1) }
+            }
+            Text("Screen: rows as wide as the screen. Pages: the song on pages, with its title, as it prints.", color = TextFaint, fontSize = 12.sp)
+            ButtonRow {
+                for ((i, name) in listOf("Staff and tab", "Tab only", "Staff only").withIndex()) {
+                    ToolButton(name, active = p.notation == i, modifier = Modifier.weight(1f)) { model.act("notation", i) }
+                }
+            }
+            ToolButton("Dark pages (printing stays white)", active = p.darkPages, modifier = Modifier.fillMaxWidth()) { model.act("dark-pages", if (p.darkPages) 0 else 1) }
             Text("TAB ZOOM", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
             Stepper("${p.tabScale}%") { model.act("tab-scale", (p.tabScale + it * 10).coerceIn(50, 250)) }
-            ToolButton("Dark pages (printing stays white)", active = p.darkPages, modifier = Modifier.fillMaxWidth()) { model.act("dark-pages", if (p.darkPages) 0 else 1) }
             Text("PAPER (PAGE VIEW)", color = look.textDim, fontSize = 13.sp, letterSpacing = 1.5.sp)
             ButtonRow {
                 ToolButton("A4", active = p.paper == 0, modifier = Modifier.weight(1f)) { model.act("paper", 0) }
@@ -531,7 +542,7 @@ private fun LibraryFolders(model: Model, host: Host) {
             }
             Column(Modifier.weight(1f)) {
                 Text(d.label, color = look.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(d.path, color = TextFaint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tilde(d.path, host.storageRoot()), color = TextFaint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(Icons.chevronUp, enabled = i > 0, size = 32.dp, iconSize = 16.dp) {
                 engine.libraryMove(i.toUInt(), -1)
@@ -548,9 +559,9 @@ private fun LibraryFolders(model: Model, host: Host) {
         }
     }
     if (model.library.isEmpty()) Text("None yet: the browser starts in your shared storage.", color = TextFaint, fontSize = 12.sp)
-    Field("", "Add a folder: /storage/emulated/0/Tabs", Modifier.fillMaxWidth()) {
+    Field("", "Add a folder: ~/Tabs", Modifier.fillMaxWidth()) {
         if (it.isNotBlank()) {
-            if (engine.libraryAdd(it.trim())) model.refreshLibrary() else model.toast = "${it.trim()} isn't a folder"
+            if (engine.libraryAdd(untilde(it, host.storageRoot()))) model.refreshLibrary() else model.toast = "${it.trim()} isn't a folder"
         }
     }
     ToolButton("Add a folder…", modifier = Modifier.fillMaxWidth()) { host.chooseLibraryFolder() }
