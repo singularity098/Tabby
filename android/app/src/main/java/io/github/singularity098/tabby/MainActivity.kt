@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity(), Host {
                 } else {
                     document = null
                     documentName = null
-                    model.toast = "Saved as Guitar Pro 5 (Tabby can't write this format back)"
+                    model.toast = "Will save as Guitar Pro 5 (Tabby can't write this format back)"
                 }
                 model.refresh()
             }
@@ -302,7 +302,7 @@ class MainActivity : ComponentActivity(), Host {
                         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     }
                 } else {
-                    model.toast = "Saved as Guitar Pro 5 (Tabby can't write this format back)"
+                    model.toast = "Will save as Guitar Pro 5 (Tabby can't write this format back)"
                 }
             }
             model.refresh()

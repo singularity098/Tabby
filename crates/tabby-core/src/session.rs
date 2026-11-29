@@ -221,7 +221,10 @@ impl Session {
         if !self.settings.reopen_last {
             return None;
         }
-        self.settings.last_song.clone().filter(|l| files::exists(&l.path))
+        self.settings
+            .last_song
+            .clone()
+            .filter(|l| files::exists(&l.path))
     }
 
     /// Opens (or imports again) the song open last time, the cursor back on

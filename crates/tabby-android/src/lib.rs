@@ -1160,17 +1160,20 @@ impl Engine {
         let mut g = self.lock();
         g.s.editor.load(doc);
         g.s.set_original(original);
-        // Saving goes through the app (a document, not a path): keep only
-        // the name, for the title. One in an archive keeps its place (to
-        // say so), and is saved somewhere else.
+        // Saving goes through the app (a document, not a path), but the
+        // whole path is kept: it's what reopens the song at start-up (the
+        // name alone was never found again). One in an archive keeps its
+        // place (to say so), and is saved somewhere else.
         if files::in_archive(&p).is_some() {
             g.s.path = None;
             g.s.imported_from = Some(p.clone());
         } else {
-            g.s.path = p.file_name().map(PathBuf::from);
+            g.s.path = Some(p.clone());
             g.s.imported_from = None;
         }
         g.s.imported_sub = None;
+        g.s.remember_song(false);
+        g.s.settings.save();
         g.s.player.stop();
         g.s.refresh();
         Ok(())
@@ -1240,7 +1243,12 @@ impl Engine {
     pub fn saved(&self, name: String) {
         let mut g = self.lock();
         if files::kind(Path::new(&name)) == Kind::Tab {
-            g.s.path = Some(PathBuf::from(name));
+            // Written back to the file it came from: its path stays (to
+            // reopen it). Another document: only its name is known.
+            let same = g.s.path.as_ref().and_then(|p| p.file_name()) == Some(name.as_ref());
+            if !same {
+                g.s.path = Some(PathBuf::from(name));
+            }
             g.s.imported_from = None;
             g.s.editor.dirty = false;
         }
@@ -1449,5 +1457,15 @@ mod tests {
         assert_eq!(e.view().tracks.len(), 1);
         e.act("browser-width".into(), 420, String::new());
         assert_eq!(e.view().browser_width, 420.0);
+
+        // The song open (and saved back) brought back at the next start, by
+        // its whole path. (Here, not a test of its own: the settings'
+        // folder is the process's.)
+        e.open_file(p.to_string_lossy().into_owned()).unwrap();
+        e.saved("x.gp5".into());
+        e.pause();
+        drop(e);
+        let e = Engine::new(dir.path().to_string_lossy().into_owned());
+        assert_eq!(e.reopen_last(), p.to_string_lossy());
     }
 }

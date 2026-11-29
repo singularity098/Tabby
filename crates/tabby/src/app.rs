@@ -1085,7 +1085,7 @@ impl App {
                     self.s.editor.cursor = tabby_core::Cursor::default();
                     if self.s.path.is_none() {
                         self.toast(
-                            "Guitar Pro 3, 4 and 6–8 files are saved as Guitar Pro 5",
+                            "This file will be saved as Guitar Pro 5 (Tabby can't write this format back)",
                             false,
                         );
                     }
