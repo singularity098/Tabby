@@ -5,15 +5,39 @@
      named after it (application-x-guitar-pro.svg...), in the icon theme's
      mimetypes folder. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- Guitar Pro 3, 4 and 5 are told apart (by the version in the file's
+       header) so each gets its own icon; application/x-guitar-pro is what
+       they all are, and what Android opens. -->
   <mime-type type="application/x-guitar-pro">
     <comment>Guitar Pro tablature</comment>
     <acronym>GP</acronym>
     <expanded-acronym>Guitar Pro</expanded-acronym>
-    <magic priority="50">
+    <magic priority="40">
       <match type="string" offset="1" value="FICHIER GUITAR PRO v"/>
     </magic>
+  </mime-type>
+  <mime-type type="application/x-guitar-pro-3">
+    <comment>Guitar Pro 3 tablature</comment>
+    <sub-class-of type="application/x-guitar-pro"/>
+    <magic priority="50">
+      <match type="string" offset="1" value="FICHIER GUITAR PRO v3"/>
+    </magic>
     <glob pattern="*.gp3"/>
+  </mime-type>
+  <mime-type type="application/x-guitar-pro-4">
+    <comment>Guitar Pro 4 tablature</comment>
+    <sub-class-of type="application/x-guitar-pro"/>
+    <magic priority="50">
+      <match type="string" offset="1" value="FICHIER GUITAR PRO v4"/>
+    </magic>
     <glob pattern="*.gp4"/>
+  </mime-type>
+  <mime-type type="application/x-guitar-pro-5">
+    <comment>Guitar Pro 5 tablature</comment>
+    <sub-class-of type="application/x-guitar-pro"/>
+    <magic priority="50">
+      <match type="string" offset="1" value="FICHIER GUITAR PRO v5"/>
+    </magic>
     <glob pattern="*.gp5"/>
   </mime-type>
   <mime-type type="application/x-guitar-pro-6">
@@ -25,7 +49,7 @@
     <glob pattern="*.gpx"/>
   </mime-type>
   <mime-type type="application/x-guitar-pro-7">
-    <comment>Guitar Pro 7 tablature</comment>
+    <comment>Guitar Pro 7 or 8 tablature</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.gp"/>
   </mime-type>

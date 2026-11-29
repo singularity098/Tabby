@@ -191,10 +191,11 @@ registers them with Tabby's desktop entry; without Yoink, `./install.sh` in
 the unpacked tarball installs Tabby, its entry and the file types in your
 home folder (`./install.sh --uninstall` removes them). If another app is
 already the default for a type (MuseScore for MusicXML, say), pick Tabby
-with *Open With* or in System Settings → File Associations. The icons are
-Tabby's own for now; an SVG named after a type in
-`packaging/linux/mimetypes/` (`application-x-guitar-pro.svg`) is packaged in
-its place.
+with *Open With* or in System Settings → File Associations. Each type has
+its own icon, a dark page with a colour band naming the format, in a
+colour for each Guitar Pro generation (GP3 to GP6, and GP7+ for the `.gp`
+files of Guitar Pro 7 and 8); `packaging/linux/make-icons.py` draws them
+into `packaging/linux/mimetypes/`.
 
 ## Building
 
