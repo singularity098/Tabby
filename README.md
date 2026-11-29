@@ -174,11 +174,27 @@ The command line opens or imports a file: `tabby song.gp5`,
 Every push builds, on the repository's Actions tab:
 
 * `Tabby-<version>-linux-x86_64.tar.gz`: the `tabby` binary, its icon and
-  desktop entry (needs glibc 2.35 or newer, ALSA and fontconfig);
+  desktop entry, and the tab file types it opens (needs glibc 2.35 or newer,
+  ALSA and fontconfig);
 * `Tabby-<version>-windows-x86_64.zip`: a portable `tabby.exe`;
 * `Tabby-<version>.apk`: Android 8 or newer, arm64.
 
 A `v*` tag attaches them to a GitHub release.
+
+**File types on Linux**: the tarball defines Guitar Pro (GP3, GP4, GP5,
+GPX, GP) and MusicXML (MUSICXML, MXL, and XML files holding a score) as
+file types for the desktop (`tabby.xml`, for shared-mime-info), each with an
+icon (in `mimetypes/`), and Tabby's desktop entry says it opens them, so
+Dolphin and other file managers open tab files in Tabby and show their
+icon. [Yoink](https://github.com/singularity098/Yoink) installs and
+registers them with Tabby's desktop entry; without Yoink, `./install.sh` in
+the unpacked tarball installs Tabby, its entry and the file types in your
+home folder (`./install.sh --uninstall` removes them). If another app is
+already the default for a type (MuseScore for MusicXML, say), pick Tabby
+with *Open With* or in System Settings → File Associations. The icons are
+Tabby's own for now; an SVG named after a type in
+`packaging/linux/mimetypes/` (`application-x-guitar-pro.svg`) is packaged in
+its place.
 
 ## Building
 
@@ -209,7 +225,8 @@ crates/
   tabby-android/  the Android app's engine, exposed to Kotlin through UniFFI
   uniffi-bindgen/ generates tabby-android's Kotlin bindings
 android/          the Android app: the Compose UI in Kotlin, and build-apk.sh
-packaging/        the Linux desktop entry, the Windows icon and manifest
+packaging/        the Linux desktop entry, file types and install.sh, the
+                  Windows icon and manifest
 ```
 
 Importing MIDI files and chiptunes lives in Chippy, in its `chippy-tab`

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tab files Tabby opens, for the desktop's MIME database
+     (shared-mime-info): installed as mime/packages/tabby.xml below a data
+     folder (~/.local/share), then update-mime-database. Each type's icon is
+     named after it (application-x-guitar-pro.svg...), in the icon theme's
+     mimetypes folder. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-guitar-pro">
+    <comment>Guitar Pro tablature</comment>
+    <acronym>GP</acronym>
+    <expanded-acronym>Guitar Pro</expanded-acronym>
+    <magic priority="50">
+      <match type="string" offset="1" value="FICHIER GUITAR PRO v"/>
+    </magic>
+    <glob pattern="*.gp3"/>
+    <glob pattern="*.gp4"/>
+    <glob pattern="*.gp5"/>
+  </mime-type>
+  <mime-type type="application/x-guitar-pro-6">
+    <comment>Guitar Pro 6 tablature</comment>
+    <magic priority="50">
+      <match type="string" offset="0" value="BCFZ"/>
+      <match type="string" offset="0" value="BCFS"/>
+    </magic>
+    <glob pattern="*.gpx"/>
+  </mime-type>
+  <mime-type type="application/x-guitar-pro-7">
+    <comment>Guitar Pro 7 tablature</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.gp"/>
+  </mime-type>
+  <mime-type type="application/vnd.recordare.musicxml+xml">
+    <comment>MusicXML score</comment>
+    <sub-class-of type="application/xml"/>
+    <root-XML namespaceURI="" localName="score-partwise"/>
+    <root-XML namespaceURI="" localName="score-timewise"/>
+    <glob pattern="*.musicxml"/>
+  </mime-type>
+  <mime-type type="application/vnd.recordare.musicxml">
+    <comment>Compressed MusicXML score</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mxl"/>
+  </mime-type>
+</mime-info>

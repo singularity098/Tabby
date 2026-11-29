@@ -9,4 +9,4 @@ StartupWMClass=tabby
 Terminal=false
 Categories=AudioVideo;Audio;Music;Education;
 Keywords=guitar;tab;tablature;guitar pro;gp5;musicxml;bass;midi;
-MimeType=application/x-guitar-pro;application/vnd.recordare.musicxml+xml;application/vnd.recordare.musicxml;audio/midi;audio/x-midi;
+MimeType=application/x-guitar-pro;application/x-guitar-pro-6;application/x-guitar-pro-7;application/vnd.recordare.musicxml+xml;application/vnd.recordare.musicxml;audio/midi;audio/x-midi;

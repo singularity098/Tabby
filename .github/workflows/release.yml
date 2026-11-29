@@ -57,7 +57,17 @@ jobs:
           mkdir -p "dist/$name"
           cp target/release/tabby "dist/$name/"
           strip "dist/$name/tabby"
-          cp README.md LICENSE assets/tabby-icon.svg packaging/linux/tabby.desktop "dist/$name/"
+          cp README.md LICENSE assets/tabby-icon.svg packaging/linux/tabby.desktop \
+            packaging/linux/tabby.xml packaging/linux/install.sh "dist/$name/"
+          # An icon for each file type in tabby.xml, named after the type:
+          # its own from packaging/linux/mimetypes/ when there is one, else
+          # Tabby's icon.
+          mkdir -p "dist/$name/mimetypes"
+          for icon in $(sed -n 's/.*<mime-type type="\([^"]*\)".*/\1/p' packaging/linux/tabby.xml | tr / -); do
+            src="packaging/linux/mimetypes/$icon.svg"
+            [ -f "$src" ] || src=assets/tabby-icon.svg
+            cp "$src" "dist/$name/mimetypes/$icon.svg"
+          done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
