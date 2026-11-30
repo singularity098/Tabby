@@ -7,12 +7,16 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 
 ![Tabby editing a song](docs/screenshot.png)
 
-* **Opens and saves tab files**: Guitar Pro 3, 4 and 5 (GP3, GP4, GP5),
-  Guitar Pro 6 (GPX), Guitar Pro 7 and 8 (GP), and MusicXML (MUSICXML, XML,
-  MXL). Saves as Guitar Pro 5 and MusicXML (plain or compressed), and exports
-  MIDI files and plain-text tab. Guitar Pro 3, 4, 6, 7 and 8 files can't be
+* **Opens and saves tab files**: Guitar Pro 1 and 2 (GTP), Guitar Pro 3, 4
+  and 5 (GP3, GP4, GP5), Guitar Pro 6 (GPX), Guitar Pro 7 and 8 (GP), Power
+  Tab 1.5 and 1.7 (PTB), and MusicXML (MUSICXML, XML, MXL). Saves as Guitar
+  Pro 5 and MusicXML (plain or compressed), and exports MIDI files and
+  plain-text tab. Guitar Pro 1-4 and 6-8 and Power Tab files can't be
   written back in their own format: they are saved as Guitar Pro 5, which
-  every Guitar Pro since opens.
+  every Guitar Pro since opens. Of a Power Tab file, each staff of the
+  guitar score and then the bass score becomes a track, played by the
+  guitar first put on it; its chord names, rhythm slashes and directions
+  (coda, segno) are left out.
 * **Imports MIDI files and chiptunes as tab**: every format Chippy can find
   the notes of (NSF, SPC, VGM, GBS, HES, KSS, AY, SAP, SGC, WSR, SID, the
   PlayStation, Nintendo DS and Game Boy Advance formats, tracker modules...)
@@ -181,8 +185,8 @@ Every push builds, on the repository's Actions tab:
 
 A `v*` tag attaches them to a GitHub release.
 
-**File types on Linux**: the tarball defines Guitar Pro (GP3, GP4, GP5,
-GPX, GP) and MusicXML (MUSICXML, MXL, and XML files holding a score) as
+**File types on Linux**: the tarball defines Guitar Pro (GTP, GP3, GP4,
+GP5, GPX, GP), Power Tab (PTB) and MusicXML (MUSICXML, MXL, and XML files holding a score) as
 file types for the desktop (`tabby.xml`, for shared-mime-info), each with an
 icon (in `mimetypes/`), and Tabby's desktop entry says it opens them, so
 Dolphin and other file managers open tab files in Tabby and show their
@@ -193,8 +197,8 @@ home folder (`./install.sh --uninstall` removes them). If another app is
 already the default for a type (MuseScore for MusicXML, say), pick Tabby
 with *Open With* or in System Settings → File Associations. Each type has
 its own icon, a dark page with a colour band naming the format, in a
-colour for each Guitar Pro generation (GP3 to GP6, and GP7+ for the `.gp`
-files of Guitar Pro 7 and 8); `packaging/linux/make-icons.py` draws them
+colour for each Guitar Pro generation (GP1 to GP6, and GP7+ for the `.gp`
+files of Guitar Pro 7 and 8) and red for Power Tab; `packaging/linux/make-icons.py` draws them
 into `packaging/linux/mimetypes/`.
 
 ## Building

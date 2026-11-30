@@ -16,6 +16,24 @@
       <match type="string" offset="1" value="FICHIER GUITAR PRO v"/>
     </magic>
   </mime-type>
+  <!-- Guitar Pro 1 ("GUITARE") and 2 share the .gtp extension; the header
+       tells them apart. -->
+  <mime-type type="application/x-guitar-pro-1">
+    <comment>Guitar Pro 1 tablature</comment>
+    <sub-class-of type="application/x-guitar-pro"/>
+    <magic priority="50">
+      <match type="string" offset="1" value="FICHIER GUITARE PRO v1"/>
+    </magic>
+    <glob pattern="*.gtp"/>
+  </mime-type>
+  <mime-type type="application/x-guitar-pro-2">
+    <comment>Guitar Pro 2 tablature</comment>
+    <sub-class-of type="application/x-guitar-pro"/>
+    <magic priority="50">
+      <match type="string" offset="1" value="FICHIER GUITAR PRO v2"/>
+    </magic>
+    <glob pattern="*.gtp"/>
+  </mime-type>
   <mime-type type="application/x-guitar-pro-3">
     <comment>Guitar Pro 3 tablature</comment>
     <sub-class-of type="application/x-guitar-pro"/>
@@ -52,6 +70,15 @@
     <comment>Guitar Pro 7 or 8 tablature</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.gp"/>
+  </mime-type>
+  <mime-type type="application/x-ptb">
+    <comment>Power Tab tablature</comment>
+    <acronym>PTB</acronym>
+    <expanded-acronym>Power Tab</expanded-acronym>
+    <magic priority="50">
+      <match type="string" offset="0" value="ptab"/>
+    </magic>
+    <glob pattern="*.ptb"/>
   </mime-type>
   <mime-type type="application/vnd.recordare.musicxml+xml">
     <comment>MusicXML score</comment>

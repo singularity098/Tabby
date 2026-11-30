@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs Tabby for you alone (no root): the program in ~/.local/bin, its
 # desktop entry and icon, and the tab file types it opens (Guitar Pro,
-# MusicXML), so they open in Tabby from the file manager.
+# Power Tab, MusicXML), so they open in Tabby from the file manager.
 #   ./install.sh               install, or update
 #   ./install.sh --uninstall   remove it all again
 set -eu

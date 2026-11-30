@@ -84,7 +84,7 @@ pub fn kind(path: &Path) -> Kind {
     let ext = doc::extension(&path.to_string_lossy());
     match ext.as_str() {
         "gp5" | "musicxml" | "mxl" | "xml" => Kind::Tab,
-        "gp3" | "gp4" | "gpx" | "gp" => Kind::ReadOnlyTab,
+        "gp3" | "gp4" | "gpx" | "gp" | "ptb" | "gtp" => Kind::ReadOnlyTab,
         e if import_extensions().contains(&e) => Kind::Import,
         _ => Kind::Unknown,
     }

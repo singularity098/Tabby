@@ -14,9 +14,11 @@ pub(crate) mod gp_read;
 mod gp_write;
 pub(crate) mod gpif_read;
 mod gpx;
+mod gtp;
 mod midi;
 pub(crate) mod musicxml;
 pub mod perform;
+mod ptb;
 
 pub use ascii::write as write_ascii;
 pub use convert::from_parts;
@@ -638,7 +640,9 @@ pub struct Document {
 }
 
 /// The file formats [`read`] reads (by extension).
-pub const READS: &[&str] = &["gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "xml"];
+pub const READS: &[&str] = &[
+    "gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "xml", "ptb", "gtp",
+];
 /// The file formats [`write`] writes (by extension).
 pub const WRITES: &[&str] = &["gp5", "musicxml", "mxl", "mid", "txt"];
 
@@ -651,6 +655,10 @@ pub fn read(name: &str, data: &[u8]) -> Result<Document> {
         "gp" => gpif_read::read_gp(data)?,
         "musicxml" | "xml" => musicxml::read(data)?,
         "mxl" => musicxml::read_mxl(data)?,
+        "ptb" => ptb::read(data)?,
+        // Guitar Pro 1 and 2, or a later Guitar Pro file named the old way.
+        "gtp" if gtp::version(data).is_some() => gtp::read(data)?,
+        "gtp" => gp_read::read(data)?,
         _ => return err(format!("can't read .{ext} files as tab")),
     };
     doc.normalize();

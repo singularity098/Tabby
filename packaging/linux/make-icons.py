@@ -16,11 +16,14 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mimetypes")
 # MIME type (as tabby.xml names it, "/" -> "-"), band label, gradient colours
 ICONS = [
     ("application-x-guitar-pro",                "GP",   "#9b6bff", "#d04dff"),
+    ("application-x-guitar-pro-1",              "GP1",  "#e8e8ff", "#8f96c8"),
+    ("application-x-guitar-pro-2",              "GP2",  "#4dffe0", "#4dc8ff"),
     ("application-x-guitar-pro-3",              "GP3",  "#4df0ff", "#4d9bff"),
     ("application-x-guitar-pro-4",              "GP4",  "#4d9bff", "#7a6bff"),
     ("application-x-guitar-pro-5",              "GP5",  "#9b6bff", "#d04dff"),
     ("application-x-guitar-pro-6",              "GP6",  "#ff3df0", "#ff4d9b"),
     ("application-x-guitar-pro-7",              "GP7+", "#ff7a5c", "#ffc94d"),
+    ("application-x-ptb",                       "PTB",  "#ff2f2f", "#ff5c45"),
     ("application-vnd.recordare.musicxml+xml",  "XML",  "#b6ff4d", "#4dffb0"),
     ("application-vnd.recordare.musicxml",      "MXL",  "#4dffb0", "#4df0ff"),
 ]

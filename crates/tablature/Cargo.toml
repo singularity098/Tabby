@@ -1,6 +1,6 @@
 [package]
 name = "tablature"
-description = "Guitar tablature: an editable document of bars, beats, notes and effects; Guitar Pro (3-8) and MusicXML read and written; fingering, notation and playback as MIDI events; no audio, no interface"
+description = "Guitar tablature: an editable document of bars, beats, notes and effects; Guitar Pro (1-8), Power Tab and MusicXML read, Guitar Pro 5 and MusicXML written; fingering, notation and playback as MIDI events; no audio, no interface"
 # Kept free of workspace inheritance: Chippy depends on this crate straight
 # from Tabby's repository.
 version = "0.1.0"
