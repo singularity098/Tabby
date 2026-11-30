@@ -1,4 +1,4 @@
-//! Songs read from tab files (Guitar Pro, MusicXML, Power Tab): their parts as notes in
+//! Songs read from tab files (Guitar Pro, MusicXML, Power Tab, TablEdit): their parts as notes in
 //! milliseconds, each note on the string the file puts it on, and the bars
 //! they fall in.
 //!
@@ -30,7 +30,7 @@ pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T> {
 
 /// The extensions of the tab files [`read`] knows.
 pub const EXTENSIONS: &[&str] = &[
-    "gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "ptb", "gtp",
+    "gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "ptb", "gtp", "tef",
 ];
 
 /// A song read from a tab file.
@@ -76,7 +76,7 @@ pub fn read(name: &str, data: &[u8]) -> Result<Song> {
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "gp3" | "gp4" | "gp5" | "gpx" | "gp" | "musicxml" | "mxl" | "ptb" | "gtp" => {
+        "gp3" | "gp4" | "gp5" | "gpx" | "gp" | "musicxml" | "mxl" | "ptb" | "gtp" | "tef" => {
             Ok(crate::doc::read(name, data)?.to_song())
         }
         _ => err(format!("can't read .{ext} files as tab")),

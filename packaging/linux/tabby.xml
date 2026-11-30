@@ -80,6 +80,17 @@
     </magic>
     <glob pattern="*.ptb"/>
   </mime-type>
+  <!-- TablEdit 3 and later have "tbed" in their header; TablEdit 2's
+       files have nothing to know them by but the name. -->
+  <mime-type type="application/x-tef">
+    <comment>TablEdit tablature</comment>
+    <acronym>TEF</acronym>
+    <expanded-acronym>TablEdit</expanded-acronym>
+    <magic priority="50">
+      <match type="string" offset="56" value="tbed"/>
+    </magic>
+    <glob pattern="*.tef"/>
+  </mime-type>
   <mime-type type="application/vnd.recordare.musicxml+xml">
     <comment>MusicXML score</comment>
     <sub-class-of type="application/xml"/>

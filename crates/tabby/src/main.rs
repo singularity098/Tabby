@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
             Some("--help" | "-h") => {
                 println!(
                     "Usage: tabby [--fullscreen|--windowed] [FILE]\n\n\
-                     Opens a tab file (Guitar Pro 1-8, GPX, Power Tab, MusicXML) to edit, or\n\
+                     Opens a tab file (Guitar Pro 1-8, GPX, Power Tab, TablEdit, MusicXML) to edit, or\n\
                      imports a MIDI file or chiptune (NSF, SPC, VGM, SID, modules...) as tab.\n\n\
                      Environment:\n  TABBY_HOME      keep settings in this folder\n  \
                      SLINT_BACKEND   e.g. winit-software when no OpenGL is available"

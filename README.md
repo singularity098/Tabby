@@ -9,15 +9,16 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 
 * **Opens and saves tab files**: Guitar Pro 1 and 2 (GTP), Guitar Pro 3, 4
   and 5 (GP3, GP4, GP5), Guitar Pro 6 (GPX), Guitar Pro 7 and 8 (GP), Power
-  Tab 1.5 and 1.7 (PTB), and MusicXML (MUSICXML, XML, MXL). Saves as Guitar
-  Pro 5 and MusicXML (plain or compressed), and exports MIDI files and
-  plain-text tab. Guitar Pro 1-4 and 6-8 and Power Tab files can't be
-  written back in their own format: they are saved as Guitar Pro 5, which
-  every Guitar Pro since opens. Of a Power Tab file, each staff of the
-  guitar score and then the bass score becomes a track, played by the
-  guitar first put on it; its chord names, rhythm slashes and directions
-  (coda, segno) are left out. A file is read as what it holds, whatever its
-  extension says: a misnamed one (a Guitar Pro 1 file called `.gp3`, say)
+  Tab 1.5 and 1.7 (PTB), TablEdit 2 and later (TEF), and MusicXML
+  (MUSICXML, XML, MXL). Saves as Guitar Pro 5 and MusicXML (plain or
+  compressed), and exports MIDI files and plain-text tab. Guitar Pro 1-4
+  and 6-8, Power Tab and TablEdit files can't be written back in their own
+  format: they are saved as Guitar Pro 5, which every Guitar Pro since
+  opens. Of a Power Tab file, each staff of the guitar score and then the
+  bass score becomes a track, played by the guitar first put on it; its
+  chord names, rhythm slashes and directions (coda, segno) are left out. Of
+  a TablEdit file, its lyrics, fingering and page layout are left out. A
+  file is read as what it holds, whatever its extension says: a misnamed one (a Guitar Pro 1 file called `.gp3`, say)
   opens all the same, with a note saying what to rename it so other
   programs open it too.
 * **Imports MIDI files and chiptunes as tab**: every format Chippy can find
@@ -189,7 +190,7 @@ Every push builds, on the repository's Actions tab:
 A `v*` tag attaches them to a GitHub release.
 
 **File types on Linux**: the tarball defines Guitar Pro (GTP, GP3, GP4,
-GP5, GPX, GP), Power Tab (PTB) and MusicXML (MUSICXML, MXL, and XML files holding a score) as
+GP5, GPX, GP), Power Tab (PTB), TablEdit (TEF) and MusicXML (MUSICXML, MXL, and XML files holding a score) as
 file types for the desktop (`tabby.xml`, for shared-mime-info), each with an
 icon (in `mimetypes/`), and Tabby's desktop entry says it opens them, so
 Dolphin and other file managers open tab files in Tabby and show their

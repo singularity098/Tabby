@@ -90,7 +90,7 @@ component TopBar inherits Rectangle {
         Rectangle { width: 10px; }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.sidebar-line; weight: 1.6; active: Browser.open; tip: Browser.open ? "Hide the file browser" : "Show the file browser"; clicked => { Browser.set-open(!Browser.open); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.new-line; weight: 1.6; tip: "New song (Ctrl+N)"; clicked => { Files.new(); } }
-        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.folder-line; weight: 1.6; tip: "Open a tab file: Guitar Pro (GTP, GP3–GP8, GPX), Power Tab (PTB), MusicXML (Ctrl+O)"; clicked => { Files.open(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.folder-line; weight: 1.6; tip: "Open a tab file: Guitar Pro (GTP, GP3–GP8, GPX), Power Tab (PTB), TablEdit (TEF), MusicXML (Ctrl+O)"; clicked => { Files.open(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.import-line; weight: 1.6; tip: "Import a MIDI file or a chiptune as tab (Ctrl+I)"; clicked => { Files.import(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-line; weight: 1.6; tip: "Save (Ctrl+S)"; clicked => { Files.save(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.save-as-line; weight: 1.6; tip: "Save as: Guitar Pro 5, MusicXML, MIDI, text tab or PDF (Ctrl+Shift+S)"; clicked => { Files.save-as(); } }

@@ -1047,7 +1047,10 @@ impl App {
         } else {
             let all: Vec<&str> = tab.iter().chain(imp.iter()).copied().collect();
             d.set_title("Open tab")
-                .add_filter("Tab files (Guitar Pro, Power Tab, MusicXML)", &upper(&tab))
+                .add_filter(
+                    "Tab files (Guitar Pro, Power Tab, TablEdit, MusicXML)",
+                    &upper(&tab),
+                )
                 .add_filter("Everything Tabby reads", &upper(&all))
         };
         if let Some(p) = d.pick_file() {

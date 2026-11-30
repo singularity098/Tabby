@@ -1,6 +1,6 @@
 //! Guitar tablature and the music it is made from: an editable document of
 //! bars, beats and notes with their effects ([`doc`]: Guitar Pro 1 to 8,
-//! Power Tab and MusicXML read, Guitar Pro 5, MusicXML, MIDI and text
+//! Power Tab, TablEdit and MusicXML read, Guitar Pro 5, MusicXML, MIDI and text
 //! written, played as MIDI events), notes in milliseconds and the bars they fall in, fingering
 //! on a fretted instrument, standard notation for it, and tab files read in
 //! as songs ([`read`]).

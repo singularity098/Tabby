@@ -19,6 +19,7 @@ mod midi;
 pub(crate) mod musicxml;
 pub mod perform;
 mod ptb;
+mod tef;
 
 pub use ascii::write as write_ascii;
 pub use convert::from_parts;
@@ -641,7 +642,7 @@ pub struct Document {
 
 /// The file formats [`read`] reads (by extension).
 pub const READS: &[&str] = &[
-    "gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "xml", "ptb", "gtp",
+    "gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "xml", "ptb", "gtp", "tef",
 ];
 /// The file formats [`write`] writes (by extension).
 pub const WRITES: &[&str] = &["gp5", "musicxml", "mxl", "mid", "txt"];
@@ -659,6 +660,7 @@ pub fn read(name: &str, data: &[u8]) -> Result<Document> {
         "musicxml" | "xml" => musicxml::read(data)?,
         "mxl" => musicxml::read_mxl(data)?,
         "ptb" => ptb::read(data)?,
+        "tef" => tef::read(data)?,
         // Guitar Pro 1 and 2, or a later Guitar Pro file named the old way.
         "gtp" if gtp::version(data).is_some() => gtp::read(data)?,
         "gtp" => gp_read::read(data)?,
@@ -686,6 +688,9 @@ pub fn sniff(data: &[u8]) -> Option<&'static str> {
                 });
             }
         }
+    }
+    if tef::is_v3(data) {
+        return Some("tef");
     }
     match data.get(..4)? {
         b"BCFZ" | b"BCFS" => return Some("gpx"),
@@ -731,6 +736,7 @@ pub fn format_name(ext: &str) -> &'static str {
         "gpx" => "Guitar Pro 6",
         "gp" => "Guitar Pro 7 or 8",
         "ptb" => "Power Tab",
+        "tef" => "TablEdit",
         "musicxml" | "xml" => "MusicXML",
         "mxl" => "compressed MusicXML",
         _ => "tab",

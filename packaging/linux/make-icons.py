@@ -24,6 +24,7 @@ ICONS = [
     ("application-x-guitar-pro-6",              "GP6",  "#ff3df0", "#ff4d9b"),
     ("application-x-guitar-pro-7",              "GP7+", "#ff7a5c", "#ffc94d"),
     ("application-x-ptb",                       "PTB",  "#ff7a9b", "#ffa37a"),
+    ("application-x-tef",                       "TEF",  "#ffd84d", "#e3ff5c"),
     ("application-vnd.recordare.musicxml+xml",  "XML",  "#b6ff4d", "#4dffb0"),
     ("application-vnd.recordare.musicxml",      "MXL",  "#4dffb0", "#4df0ff"),
 ]
