@@ -6,10 +6,11 @@
 //!
 //! There are two generations of the format. TablEdit 2 wrote a fixed
 //! header and then each note as six bytes placed by bar, string and
-//! position; TablEdit 3 and later (the "tbed" header) write blocks for the
-//! bars and instruments, then every note, rest, chord and mark as twelve
-//! bytes, placed by one number counting through the bars, positions and
-//! strings of all the instruments together.
+//! position (four bytes, on a coarser grid, in its earlier files);
+//! TablEdit 3 and later (the "tbed" header, "debt" from 3.06) write
+//! blocks for the bars and instruments, then every note, rest, chord and
+//! mark as twelve bytes, placed by one number counting through the bars,
+//! positions and strings of all the instruments together.
 //!
 //! Either way, notes are placed by position rather than one after
 //! another, and in a bar's beats they are made into here: each voice's
@@ -80,19 +81,24 @@ impl<'a> R<'a> {
                 c => s.push(c),
             }
         }
-        Ok(latin1(&s))
+        Ok(text(&s))
     }
 }
 
-/// Text in the Windows (Latin-1) characters TablEdit writes.
-fn latin1(b: &[u8]) -> String {
-    b.iter().map(|&c| c as char).collect()
+/// Text as TablEdit writes it: in UTF-8 where it is valid UTF-8 (as the
+/// later versions write it, and some files saved by them under the older
+/// layouts), else in the Windows (Latin-1) characters of the older ones.
+fn text(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) => s.to_string(),
+        Err(_) => b.iter().map(|&c| c as char).collect(),
+    }
 }
 
 /// The text in `b` up to its first zero.
 fn cstr(b: &[u8]) -> String {
     let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    latin1(&b[..n]).trim().to_string()
+    text(&b[..n]).trim().to_string()
 }
 
 fn le16(b: &[u8], at: usize) -> u16 {
@@ -104,12 +110,13 @@ fn le32(b: &[u8], at: usize) -> u32 {
 }
 
 /// Whether `data` is a TablEdit 3 (or later) file: the header TuxGuitar
-/// knows them by.
+/// knows them by, its mark "tbed" (written "debt" from version 3.06 on,
+/// the layout otherwise the same).
 pub fn is_v3(data: &[u8]) -> bool {
     data.len() >= 256
         && data[3] == 3
         && data[16..24].iter().all(|&b| b == 0)
-        && &data[56..60] == b"tbed"
+        && matches!(&data[56..60], b"tbed" | b"debt")
         && le16(data, 202) == 4
         && data[204] == 4
         && data[205] == 10
@@ -562,11 +569,19 @@ fn instrument(
 
 // ------------------------------------------------------------ TablEdit 2
 
+/// TablEdit 2 files come in two layouts, told apart by the byte after the
+/// time signature (3 in the later one, 0 in the earlier). The earlier one
+/// has the tuning in its header (twelve bytes: for each string, top first,
+/// its tuning and then the standard one, both an octave above how the
+/// tracks write them), the string count elsewhere, and each note in four
+/// bytes (place, fret and effect, duration) placed in 64ths, not 256ths;
+/// a track's details follow at the end only in some files.
 fn read_v2(data: &[u8]) -> Result<Song> {
+    let early = data.get(205).is_some_and(|&b| b < 3);
     let mut r = R::new(data);
     // Title, author and comments, each ending at a zero, in 200 bytes.
     let info_bytes = r.take(200)?;
-    let mut parts = info_bytes.split(|&c| c == 0).map(latin1);
+    let mut parts = info_bytes.split(|&c| c == 0).map(text);
     let title = parts.next().unwrap_or_default();
     let author = parts.next().unwrap_or_default();
     let comments = parts.next().unwrap_or_default();
@@ -577,7 +592,8 @@ fn read_v2(data: &[u8]) -> Result<Song> {
     if measures == 0 || measures > 10_000 || num == 0 || !den.is_power_of_two() || den > 64 {
         return err("not a TablEdit file");
     }
-    r.skip(15)?;
+    r.skip(3)?;
+    let header_tuning = r.take(12)?;
     let tempo = r.u16()?;
     let repeats = r.u8()? as usize;
     r.skip(5)?;
@@ -589,21 +605,28 @@ fn read_v2(data: &[u8]) -> Result<Song> {
     r.skip(1)?;
     let has_notes = r.u8()? > 0;
     r.skip(1)?;
-    let strings = r.u8()? as usize;
-    let n_tracks = r.u8()? as usize + 1;
+    let mut strings = r.u8()? as usize;
+    let mut n_tracks = r.u8()? as usize + 1;
     r.skip(14)?;
+    // In the earlier layout, whether a track's details are at the end.
+    let track_at_end = strings > 0;
+    if early {
+        strings = data[230] as usize;
+        n_tracks = 1;
+    }
     if strings == 0 {
         return err("a TablEdit file with no strings");
     }
 
     // The notes and marks: placed by one number counting through bars of
     // the first time signature, each `strings` rows of 256ths.
-    let ts_size = 256 * num as usize / den as usize;
+    let (grid, record) = if early { (64, 4) } else { (256, 6) };
+    let ts_size = grid * num as usize / den as usize;
     let mut raw = Vec::new();
     let mut ts_changes: Vec<(usize, (u8, u8))> = Vec::new();
     let (mut ts_move, mut last_bar, mut high) = (0usize, 0usize, 0usize);
     for _ in 0..r.u16()? {
-        let d = r.take(6)?;
+        let d = r.take(record)?;
         let mut location = d[0] as usize + 256 * (high + d[1] as usize);
         if location / (ts_size * strings) < last_bar {
             high += 256;
@@ -617,7 +640,30 @@ fn read_v2(data: &[u8]) -> Result<Song> {
         let pos = (location % ts_size).saturating_sub(ts_move);
         last_bar = bar;
         let kind = d[2] & 0x1f;
-        let what = if (1..=25).contains(&kind) {
+        let what = if early {
+            // Only notes: the other marks' meanings aren't known.
+            (1..=25).contains(&kind).then(|| {
+                let mut note = Note::new(0, kind - 1);
+                // The effect in the top bits, as far as the files show.
+                match d[2] >> 5 {
+                    1 | 2 => note.fx.hammer = true,
+                    3 => note.fx.slide = Slide::Shift,
+                    4 => note.fx.bend = Some(Bend::up(100)),
+                    6 => note.fx.harmonic = Harmonic::Natural,
+                    7 => note.fx.harmonic = Harmonic::Artificial,
+                    _ => {}
+                }
+                What::Note {
+                    note,
+                    // The top bits mark something else (not the voice).
+                    dur: d[3] & 0x0f,
+                    voice: 0,
+                    stroke: Stroke::None,
+                    technique: Technique::None,
+                    fade_in: false,
+                }
+            })
+        } else if (1..=25).contains(&kind) {
             let mut note = Note::new(0, kind - 1);
             note.velocity = velocity(d[3] >> 5);
             // With bit 5 set, the last byte is the right-hand finger (in
@@ -687,10 +733,38 @@ fn read_v2(data: &[u8]) -> Result<Song> {
     if has_notes {
         let n = r.u16()? as usize;
         let b = r.take(n)?;
-        notes = latin1(b.get(1..).unwrap_or_default());
+        notes = text(b.get(1..).unwrap_or_default());
     }
     let mut instruments = Vec::new();
     let mut first = 0;
+    if early {
+        // The track's details, if any, are the file's last 50 bytes.
+        let at_end = data
+            .len()
+            .checked_sub(50)
+            .filter(|&at| track_at_end && at >= r.p);
+        let (name, tuning, program, capo) = match at_end {
+            Some(at) => {
+                let t = &data[at..];
+                let n = strings.min(12);
+                (cstr(&t[32..48]), t[20..20 + n].to_vec(), t[8], t[12])
+            }
+            None => {
+                let tuning = (0..strings.min(6))
+                    .map(|s| header_tuning[2 * s].saturating_add(12))
+                    .collect();
+                (String::new(), tuning, 25, 0)
+            }
+        };
+        let name = if name.is_empty() {
+            "Track 1".to_string()
+        } else {
+            name
+        };
+        let track = instrument(name, &tuning, false, program, capo, 0, 8);
+        instruments.push(Instrument { track, first });
+        n_tracks = 0;
+    }
     for i in 0..n_tracks {
         let n = (r.u8()? as usize).min(12);
         r.skip(5)?;
@@ -735,7 +809,7 @@ fn read_v2(data: &[u8]) -> Result<Song> {
             };
             Some(Item {
                 bar,
-                at: ((pos as u64 * WHOLE as u64 + 128) / 256) as u32,
+                at: ((pos as u64 * WHOLE as u64 + grid as u64 / 2) / grid as u64) as u32,
                 string,
                 what,
             })
@@ -1226,7 +1300,8 @@ mod tests {
         out[..b"Old Song\0Me\0Hi".len()].copy_from_slice(b"Old Song\0Me\0Hi");
         out.extend(2u16.to_le_bytes()); // bars
         out.extend([4, 0, 4]); // 4/4
-        out.extend([0; 15]);
+        out.push(3); // the later layout
+        out.extend([0; 14]);
         out.extend(100u16.to_le_bytes());
         out.push(0); // repeats
         out.extend([0; 5]);
@@ -1299,5 +1374,92 @@ mod tests {
         assert_eq!(t.bars[0].voice_ticks(0), PPQ * 4);
         let w = &t.bars[1].voices[0][0];
         assert_eq!((w.dur, w.note_on(2).unwrap().fret), (Duration::new(1), 2));
+    }
+
+    /// A file in TablEdit 2's earlier layout: tuned to drop D in the
+    /// header, with the track's details at the end if `track` is set.
+    fn early_v2(track: bool) -> Vec<u8> {
+        let mut out = vec![0u8; 200];
+        out[..b"Older\0Me".len()].copy_from_slice(b"Older\0Me");
+        out.extend(2u16.to_le_bytes()); // bars
+        out.extend([4, 0, 4]); // 4/4
+        out.extend([0, 0, 0]); // the earlier layout
+                               // Each string's tuning, then the standard one, top first.
+        out.extend([20, 20, 25, 25, 29, 29, 34, 34, 39, 39, 46, 44]);
+        out.extend(90u16.to_le_bytes());
+        out.push(1); // repeats
+        out.extend([0; 5]);
+        out.push(0); // texts
+        out.extend([0, 6, 0, 0, 0]); // six strings
+        out.extend([0; 6]);
+        out.push(if track { 6 } else { 0 });
+        out.extend([0; 15]);
+        // Notes: location = pos + 64ths of a bar per string.
+        let loc = |bar: usize, pos: usize, s: usize| (bar * 6 + s) * 64 + pos;
+        let notes: Vec<(usize, [u8; 2])> = vec![
+            (loc(0, 0, 0), [(3 + 1) | (1 << 5), 6]), // a quarter, hammered
+            (loc(0, 16, 5), [1, 0x79]),              // an eighth, beat 2
+            (loc(1, 0, 2), [2 + 1, 0]),              // a whole
+        ];
+        out.extend((notes.len() as u16).to_le_bytes());
+        for (l, d) in notes {
+            out.extend([(l & 0xff) as u8, (l >> 8) as u8]);
+            out.extend(d);
+        }
+        out.extend([1, 2]); // the repeat
+        if track {
+            let mut t = [0u8; 50];
+            t[0] = 6;
+            t[8] = 24; // a nylon guitar
+            t[20..26].copy_from_slice(&GUITAR);
+            t[32..36].copy_from_slice(b"Lead");
+            out.extend(t);
+        }
+        out
+    }
+
+    #[test]
+    fn reads_tabledit_2s_earlier_layout() {
+        let d = read(&early_v2(false)).unwrap();
+        assert_eq!(d.format, "TablEdit 2");
+        assert_eq!(d.info.title, "Older");
+        assert_eq!(d.tempo, 90.0);
+        assert_eq!(d.measures.len(), 2);
+        let t = &d.tracks[0];
+        assert_eq!(t.name, "Track 1");
+        assert_eq!(t.strings, vec![38, 45, 50, 55, 59, 64]);
+        let v = &t.bars[0].voices[0];
+        assert_eq!(v[0].dur, Duration::new(4));
+        let n = v[0].note_on(5).unwrap();
+        assert_eq!(n.fret, 3);
+        assert!(n.fx.hammer);
+        assert_eq!(v[1].dur, Duration::new(8));
+        assert_eq!(v[1].note_on(0).unwrap().fret, 0);
+        assert_eq!(t.bars[0].voice_ticks(0), PPQ * 4);
+        let w = &t.bars[1].voices[0][0];
+        assert_eq!((w.dur, w.note_on(3).unwrap().fret), (Duration::new(1), 2));
+
+        // With the track's details at the end, they are its own.
+        let d = read(&early_v2(true)).unwrap();
+        let t = &d.tracks[0];
+        assert_eq!(t.name, "Lead");
+        assert_eq!(t.program, 24);
+        assert_eq!(t.strings, vec![40, 45, 50, 55, 59, 64]);
+        assert_eq!(t.bars[0].voices[0][0].note_on(5).unwrap().fret, 3);
+    }
+
+    #[test]
+    fn reads_tabledit_3_06() {
+        // From version 3.06, the mark is written "debt".
+        let mut data = song().bytes();
+        data[56..60].copy_from_slice(b"debt");
+        assert!(is_v3(&data));
+        assert_eq!(read(&data).unwrap().info.title, "A Song");
+    }
+
+    #[test]
+    fn text_is_utf8_or_latin1() {
+        assert_eq!(text("Visée".as_bytes()), "Visée");
+        assert_eq!(text(b"Vis\xe9e"), "Visée");
     }
 }
