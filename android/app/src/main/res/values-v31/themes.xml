@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ draws its own splash screen: keep it Tabby's dark
+         background, with the icon on its own dark plate, not white. -->
+    <style name="Theme.Tabby" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tabby_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/tabby_bg</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/tabby_icon_bg</item>
+    </style>
+    <color name="tabby_icon_bg">#08061a</color>
+</resources>

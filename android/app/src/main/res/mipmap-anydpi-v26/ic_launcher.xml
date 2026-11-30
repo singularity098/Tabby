@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An adaptive icon, so launchers (and the Android 12+ splash screen) mask
+     it themselves instead of setting the legacy square PNG on a white plate.
+     The foreground PNGs are assets/tabby-icon.svg without its background
+     rect, the artwork scaled to 72dp of the 108dp layer. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
