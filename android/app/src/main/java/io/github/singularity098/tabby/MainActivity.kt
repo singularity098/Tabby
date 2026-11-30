@@ -203,7 +203,8 @@ class MainActivity : ComponentActivity(), Host {
             3 -> model.toast = "Tabby can't open $name"
             else -> lifecycleScope.launch {
                 model.busy = true
-                val error = withContext(Dispatchers.IO) { runCatching { engine.openFile(path) }.exceptionOrNull() }
+                val result = withContext(Dispatchers.IO) { runCatching { engine.openFile(path) } }
+                val error = result.exceptionOrNull()
                 model.busy = false
                 if (error != null) {
                     model.toast = why(error) ?: "Couldn't open $name"
@@ -221,6 +222,8 @@ class MainActivity : ComponentActivity(), Host {
                     documentName = null
                     model.toast = "Will save as Guitar Pro 5 (Tabby can't write this format back)"
                 }
+                // A misnamed file: more worth knowing than the above.
+                result.getOrNull()?.let { model.toast = it }
                 model.refresh()
             }
         }
@@ -290,7 +293,8 @@ class MainActivity : ComponentActivity(), Host {
                 }
                 return@launch
             }
-            val error = withContext(Dispatchers.IO) { runCatching { engine.openFile(copy.absolutePath) }.exceptionOrNull() }
+            val result = withContext(Dispatchers.IO) { runCatching { engine.openFile(copy.absolutePath) } }
+            val error = result.exceptionOrNull()
             model.busy = false
             if (error != null) {
                 model.toast = why(error) ?: "Couldn't open $name"
@@ -304,6 +308,7 @@ class MainActivity : ComponentActivity(), Host {
                 } else {
                     model.toast = "Will save as Guitar Pro 5 (Tabby can't write this format back)"
                 }
+                result.getOrNull()?.let { model.toast = it }
             }
             model.refresh()
         }

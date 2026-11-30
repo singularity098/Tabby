@@ -1154,12 +1154,14 @@ impl Engine {
     }
 
     /// Opens a tab file (a copy in the cache, named as the original).
-    pub fn open_file(&self, path: String) -> Result<(), TabbyError> {
+    /// Gives a warning to show if the file's extension is wrong for what
+    /// it holds.
+    pub fn open_file(&self, path: String) -> Result<Option<String>, TabbyError> {
         let p = PathBuf::from(&path);
-        let (doc, original) = files::open_with_original(&p).map_err(fail)?;
+        let opened = files::open_checked(&p).map_err(fail)?;
         let mut g = self.lock();
-        g.s.editor.load(doc);
-        g.s.set_original(original);
+        g.s.editor.load(opened.doc);
+        g.s.set_original(opened.original);
         // Saving goes through the app (a document, not a path), but the
         // whole path is kept: it's what reopens the song at start-up (the
         // name alone was never found again). One in an archive keeps its
@@ -1176,7 +1178,7 @@ impl Engine {
         g.s.settings.save();
         g.s.player.stop();
         g.s.refresh();
-        Ok(())
+        Ok(opened.warning)
     }
 
     /// The tunes in a file to import (one line each).

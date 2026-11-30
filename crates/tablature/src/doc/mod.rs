@@ -646,9 +646,12 @@ pub const READS: &[&str] = &[
 /// The file formats [`write`] writes (by extension).
 pub const WRITES: &[&str] = &["gp5", "musicxml", "mxl", "mid", "txt"];
 
-/// Reads the tab file called `name` (its extension says how).
+/// Reads the tab file called `name`: as what its contents say it is (see
+/// [`sniff`]), or else as its extension says.
 pub fn read(name: &str, data: &[u8]) -> Result<Document> {
-    let ext = extension(name);
+    let ext = sniff(data)
+        .map(str::to_string)
+        .unwrap_or_else(|| extension(name));
     let mut doc = match ext.as_str() {
         "gp3" | "gp4" | "gp5" => gp_read::read(data)?,
         "gpx" => gpif_read::read_gpif(&gpx::score(data)?, "Guitar Pro 6")?,
@@ -663,6 +666,75 @@ pub fn read(name: &str, data: &[u8]) -> Result<Document> {
     };
     doc.normalize();
     Ok(doc)
+}
+
+/// The format a tab file's contents say it is, as the extension it should
+/// have ("gtp", "gp5", "ptb"...), or None if they don't say. Files are
+/// often passed around misnamed (a Guitar Pro 1 file called `.gp3`), so
+/// this, not the name, decides how a file is read.
+pub fn sniff(data: &[u8]) -> Option<&'static str> {
+    if gtp::version(data).is_some() {
+        return Some("gtp");
+    }
+    if let Some(&n) = data.first() {
+        if let Some(head) = data.get(1..1 + (n as usize).min(30)) {
+            if let Ok((major, _)) = gp_read::version(&String::from_utf8_lossy(head)) {
+                return Some(match major {
+                    3 => "gp3",
+                    4 => "gp4",
+                    _ => "gp5",
+                });
+            }
+        }
+    }
+    match data.get(..4)? {
+        b"BCFZ" | b"BCFS" => return Some("gpx"),
+        b"ptab" => return Some("ptb"),
+        b"PK\x03\x04" => {
+            let zip = zip::ZipArchive::new(std::io::Cursor::new(data)).ok()?;
+            let has = |n: &str| zip.file_names().any(|f| f == n);
+            if has("Content/score.gpif") {
+                return Some("gp");
+            }
+            let xml = zip
+                .file_names()
+                .any(|f| f.ends_with(".musicxml") || f.ends_with(".xml"));
+            return (has("META-INF/container.xml") || xml).then_some("mxl");
+        }
+        _ => {}
+    }
+    // MusicXML: text, a score near the start (after the XML declaration,
+    // the doctype and perhaps comments).
+    let head = String::from_utf8_lossy(&data[..data.len().min(4096)]);
+    let text = head.trim_start_matches('\u{feff}').trim_start();
+    (text.starts_with('<')
+        && (head.contains("<score-partwise") || head.contains("<score-timewise")))
+    .then_some("musicxml")
+}
+
+/// The extension `name` should have instead of its own, if its contents
+/// (`data`) say it's another format (see [`sniff`]).
+pub fn misnamed(name: &str, data: &[u8]) -> Option<&'static str> {
+    let real = sniff(data)?;
+    let ext = extension(name);
+    let fine = ext == real || (real == "musicxml" && ext == "xml");
+    (!fine).then_some(real)
+}
+
+/// What a tab format is called, by its extension.
+pub fn format_name(ext: &str) -> &'static str {
+    match ext {
+        "gtp" => "Guitar Pro 1 or 2",
+        "gp3" => "Guitar Pro 3",
+        "gp4" => "Guitar Pro 4",
+        "gp5" => "Guitar Pro 5",
+        "gpx" => "Guitar Pro 6",
+        "gp" => "Guitar Pro 7 or 8",
+        "ptb" => "Power Tab",
+        "musicxml" | "xml" => "MusicXML",
+        "mxl" => "compressed MusicXML",
+        _ => "tab",
+    }
 }
 
 /// Writes the document in the format its file name's extension says.
@@ -861,6 +933,57 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Guitar Pro header: its length, then the text in 30 bytes.
+    fn gp_head(s: &str) -> Vec<u8> {
+        let mut v = vec![s.len() as u8];
+        v.extend(s.bytes());
+        v.resize(31, 0);
+        v
+    }
+
+    #[test]
+    fn sniffs_formats_from_contents() {
+        assert_eq!(sniff(&gp_head("FICHIER GUITARE PRO v1.04")), Some("gtp"));
+        assert_eq!(sniff(&gp_head("FICHIER GUITAR PRO v2.21")), Some("gtp"));
+        assert_eq!(sniff(&gp_head("FICHIER GUITAR PRO v3.00")), Some("gp3"));
+        assert_eq!(sniff(&gp_head("FICHIER GUITAR PRO L4.06")), Some("gp4"));
+        assert_eq!(sniff(&gp_head("FICHIER GUITAR PRO v5.00")), Some("gp5"));
+        assert_eq!(sniff(b"BCFZ...."), Some("gpx"));
+        assert_eq!(sniff(b"ptab\x04\x00"), Some("ptb"));
+        let xml = "\u{feff}<?xml version=\"1.0\"?>\n<!DOCTYPE score-partwise>\n<score-partwise>";
+        assert_eq!(sniff(xml.as_bytes()), Some("musicxml"));
+        assert_eq!(sniff(b"<html></html>"), None);
+        assert_eq!(sniff(b""), None);
+        assert_eq!(sniff(b"hello"), None);
+        // Zips: told apart by what's in them.
+        let mxl = musicxml::write_mxl(&Document::new()).unwrap();
+        assert_eq!(sniff(&mxl), Some("mxl"));
+    }
+
+    #[test]
+    fn misnamed_files_are_noticed() {
+        let gtp = gp_head("FICHIER GUITARE PRO v1.04");
+        assert_eq!(misnamed("Song.gp3", &gtp), Some("gtp"));
+        assert_eq!(misnamed("Song.GTP", &gtp), None);
+        let gp5 = gp_write::write(&Document::new());
+        assert_eq!(misnamed("Song.gp3", &gp5), Some("gp5"));
+        assert_eq!(misnamed("Song.gp5", &gp5), None);
+        let xml = musicxml::write(&Document::new());
+        assert_eq!(misnamed("Song.xml", xml.as_bytes()), None);
+        assert_eq!(misnamed("Song.musicxml", xml.as_bytes()), None);
+        assert_eq!(misnamed("Song.mxl", xml.as_bytes()), Some("musicxml"));
+        // Contents that say nothing: the name stands.
+        assert_eq!(misnamed("Song.gp3", b"junk"), None);
+    }
+
+    #[test]
+    fn misnamed_files_are_read_as_what_they_are() {
+        let gp5 = gp_write::write(&Document::new());
+        assert_eq!(read("Song.gp3", &gp5).unwrap().format, "Guitar Pro 5");
+        let xml = musicxml::write(&Document::new());
+        assert_eq!(read("Song.gp5", xml.as_bytes()).unwrap().format, "MusicXML");
+    }
 
     #[test]
     fn durations() {

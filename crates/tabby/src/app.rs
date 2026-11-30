@@ -937,6 +937,12 @@ impl App {
             Some(Instant::now() + StdDuration::from_millis(if error { 5000 } else { 2200 }));
     }
 
+    /// A toast that isn't an error but takes reading: left up longer.
+    fn warn(&mut self, msg: &str) {
+        self.toast(msg, false);
+        self.toast_until = Some(Instant::now() + StdDuration::from_millis(8000));
+    }
+
     fn init_ui(&mut self) {
         let ui = self.ui();
         let names: Vec<String> = ui
@@ -1083,7 +1089,9 @@ impl App {
             _ => match self.s.open(p) {
                 Ok(()) => {
                     self.s.editor.cursor = tabby_core::Cursor::default();
-                    if self.s.path.is_none() {
+                    if let Some(w) = self.s.warning.take() {
+                        self.warn(&w);
+                    } else if self.s.path.is_none() {
                         self.toast(
                             "This file will be saved as Guitar Pro 5 (Tabby can't write this format back)",
                             false,
@@ -1104,7 +1112,12 @@ impl App {
             return;
         }
         match self.s.open(&last.path) {
-            Ok(()) => self.s.restore_place(&last),
+            Ok(()) => {
+                self.s.restore_place(&last);
+                if let Some(w) = self.s.warning.take() {
+                    self.warn(&w);
+                }
+            }
             Err(e) => log::warn!("couldn't reopen {}: {e}", last.path.display()),
         }
     }

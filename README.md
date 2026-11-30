@@ -16,7 +16,10 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   every Guitar Pro since opens. Of a Power Tab file, each staff of the
   guitar score and then the bass score becomes a track, played by the
   guitar first put on it; its chord names, rhythm slashes and directions
-  (coda, segno) are left out.
+  (coda, segno) are left out. A file is read as what it holds, whatever its
+  extension says: a misnamed one (a Guitar Pro 1 file called `.gp3`, say)
+  opens all the same, with a note saying what to rename it so other
+  programs open it too.
 * **Imports MIDI files and chiptunes as tab**: every format Chippy can find
   the notes of (NSF, SPC, VGM, GBS, HES, KSS, AY, SAP, SGC, WSR, SID, the
   PlayStation, Nintendo DS and Game Boy Advance formats, tracker modules...)

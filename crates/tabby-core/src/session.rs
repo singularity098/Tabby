@@ -42,6 +42,9 @@ pub struct Session {
     /// The game music the song came from, played beside it and saved in
     /// it (GP5, MXL).
     pub original: Option<Original>,
+    /// A warning about the file just opened (its extension is wrong for
+    /// what it holds), for the window to show and take.
+    pub warning: Option<String>,
 }
 
 impl Session {
@@ -64,6 +67,7 @@ impl Session {
             follow: true,
             soundfont_name: String::new(),
             original: None,
+            warning: None,
         };
         s.player.set_source(s.settings.sound);
         s.load_soundfont();
@@ -111,9 +115,10 @@ impl Session {
     pub fn open(&mut self, path: &Path) -> Result<()> {
         match files::kind(path) {
             Kind::Tab | Kind::ReadOnlyTab => {
-                let (d, original) = files::open_with_original(path)?;
-                self.editor.load(d);
-                self.set_original(original);
+                let opened = files::open_checked(path)?;
+                self.editor.load(opened.doc);
+                self.set_original(opened.original);
+                self.warning = opened.warning;
                 // A file Tabby can't write back keeps its name for Save As.
                 self.path = files::save_target(Some(path));
                 self.imported_from = if self.path.is_none() {

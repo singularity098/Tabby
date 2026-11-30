@@ -98,6 +98,22 @@ pub fn open(path: &Path) -> Result<Document> {
 /// Opens a tab file, with the original game music saved in it (in an
 /// MXL, or after the end of a GP5) if there is some.
 pub fn open_with_original(path: &Path) -> Result<(Document, Option<Original>)> {
+    open_checked(path).map(|o| (o.doc, o.original))
+}
+
+/// A tab file opened.
+pub struct Opened {
+    pub doc: Document,
+    /// The original game music saved in it, if there is some.
+    pub original: Option<Original>,
+    /// For the user, if the file's extension is wrong for what it holds
+    /// (it was read as what it holds, but other programs may not open it).
+    pub warning: Option<String>,
+}
+
+/// Opens a tab file as [`open_with_original`] does, noticing if it's
+/// misnamed.
+pub fn open_checked(path: &Path) -> Result<Opened> {
     let real = materialize(path)?;
     let data = std::fs::read(&real).map_err(|e| anyhow!("can't read {}: {e}", path.display()))?;
     let name = path
@@ -112,7 +128,34 @@ pub fn open_with_original(path: &Path) -> Result<(Document, Option<Original>)> {
     if d.info.title.trim().is_empty() {
         d.info.title = stem(path);
     }
-    Ok((d, original))
+    let warning = doc::misnamed(&name, body).map(|real| {
+        let what = if d.format.is_empty() {
+            doc::format_name(real)
+        } else {
+            &d.format
+        };
+        misnamed_warning(&name, what, real)
+    });
+    Ok(Opened {
+        doc: d,
+        original,
+        warning,
+    })
+}
+
+/// Tells the user file `name` holds format `what` (named), not what its
+/// own extension says, and what to rename it (extension `real`).
+pub fn misnamed_warning(name: &str, what: &str, real: &str) -> String {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    let ext = doc::extension(name);
+    let named = if ext.is_empty() {
+        "no extension".to_string()
+    } else {
+        format!(".{ext}")
+    };
+    format!(
+        "This is really a {what} file, but it's named {named}: rename it {stem}.{real} so other programs can open it"
+    )
 }
 
 /// Whether the original music can be kept in a file saved as `path`.
@@ -285,6 +328,23 @@ mod tests {
         assert_eq!(
             suggest_name(&d, Some(Path::new("/a/b.gpx")), "gp5"),
             "b.gp5"
+        );
+    }
+
+    #[test]
+    fn misnamed_files_open_with_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("song.gp5");
+        save(&Document::new(), &good).unwrap();
+        assert_eq!(open_checked(&good).unwrap().warning, None);
+        // A Guitar Pro 5 file named .gp3: read all the same, but told.
+        let bad = dir.path().join("Song.gp3");
+        std::fs::copy(&good, &bad).unwrap();
+        let o = open_checked(&bad).unwrap();
+        assert_eq!(o.doc.format, "Guitar Pro 5");
+        assert_eq!(
+            o.warning.as_deref(),
+            Some("This is really a Guitar Pro 5 file, but it's named .gp3: rename it Song.gp5 so other programs can open it")
         );
     }
 }
