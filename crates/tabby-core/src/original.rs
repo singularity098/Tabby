@@ -61,10 +61,18 @@ impl Original {
     }
 
     /// Whether the original of a file with this name can be played (a
-    /// chiptune or module; a MIDI file is the tab's own sound already).
+    /// chiptune or module; a MIDI file, or a DOS one that is MIDI in other
+    /// clothes (DMX MUS, XMIDI, HMP...), is the tab's own sound already).
     pub fn playable(name: &str) -> bool {
-        let ext = tablature::doc::extension(name);
-        !matches!(ext.as_str(), "mid" | "midi" | "kar" | "rmi" | "smf")
+        #[cfg(feature = "import")]
+        {
+            !chippy_tab::is_midi(name)
+        }
+        #[cfg(not(feature = "import"))]
+        {
+            let ext = tablature::doc::extension(name);
+            !matches!(ext.as_str(), "mid" | "midi" | "kar" | "rmi" | "smf")
+        }
     }
 
     /// The files as zip entries in `w`.
@@ -277,6 +285,8 @@ mod tests {
         let p = o.unpack().unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), o.files[0].1.as_slice());
         assert!(Original::playable("a.nsf") && !Original::playable("a.mid"));
+        #[cfg(feature = "import")]
+        assert!(!Original::playable("D_E1M1.mus") && !Original::playable("a.xmi"));
     }
 
     #[test]

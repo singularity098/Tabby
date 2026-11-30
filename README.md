@@ -23,13 +23,16 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   programs open it too.
 * **Imports MIDI files and chiptunes as tab**: every format Chippy can find
   the notes of (NSF, SPC, VGM, GBS, HES, KSS, AY, SAP, SGC, WSR, SID, the
-  PlayStation, Nintendo DS and Game Boy Advance formats, tracker modules...)
+  PlayStation, Nintendo DS and Game Boy Advance formats, GBA ROMs, DS
+  cartridges and sound archives (SDAT), tracker modules, and the DOS MIDI
+  formats: Doom's MUS, XMIDI, HMP and HMI...)
   becomes a new song, each channel a track fingered on a guitar or bass, in
   bars worked out from the music. They are *imported*, never opened: there
   is no writing changes back into a game's music, so the result is saved as
-  tab. A file holding several tunes (an NSF, a VGM with a track list) opens
-  like a folder in the file browser, listing them: pick one to import it,
-  and another to switch to it (without asking, unless the tab was changed).
+  tab. A file holding several tunes (an NSF, a VGM with a track list, a GBA
+  ROM or DS cartridge) opens like a folder in the file browser, listing
+  them: pick one to import it, and another to switch to it (without asking,
+  unless the tab was changed).
 * **Plays the original game music**: a song imported from a chiptune or
   tracker module can be heard as the game plays it (through Chippy's
   emulators), the tab through the SoundFont, or both together, with the
