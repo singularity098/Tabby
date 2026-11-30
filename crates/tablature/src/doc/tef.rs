@@ -937,7 +937,7 @@ fn read_v3(data: &[u8]) -> Result<Song> {
         return err("the TablEdit file's notes are cut short");
     }
     let mut items = Vec::new();
-    for c in rest[..rest.len() - 4].chunks_exact(12) {
+    for c in rest[..rest.len() - 4].as_chunks::<12>().0 {
         let Some((bar, pos, string)) = locate(&heads, total_strings, le32(c, 0)) else {
             continue;
         };
