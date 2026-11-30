@@ -79,7 +79,9 @@ export component BrowserPanel inherits Rectangle {
     clip: true;
 
     property <int> serial: Browser.serial;
-    changed serial => { list.viewport-y = 0; }
+    changed serial => { list.viewport-y = 0; root.show-selected(); }
+    property <int> reveal: Browser.reveal;
+    changed reveal => { root.show-selected(); }
 
     public function focus-list() { keys.focus(); }
     public function focus-search() { search-field.focus-input(); search-field.select-all(); }
@@ -87,6 +89,12 @@ export component BrowserPanel inherits Rectangle {
     function move(d: int) {
         if Browser.items.length == 0 { return; }
         Browser.selected = max(0, min(Browser.items.length - 1, Browser.selected + d));
+        root.show-selected();
+    }
+
+    // The list scrolled just enough to show the entry selected.
+    function show-selected() {
+        if Browser.selected < 0 { return; }
         if Browser.selected * 34px < -list.viewport-y {
             list.viewport-y = -Browser.selected * 34px;
         }

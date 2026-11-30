@@ -302,6 +302,8 @@ export global Browser {
     in-out property <int> selected: -1;
     in-out property <string> filter;
     in property <int> serial;
+    // Changed to scroll the selected entry into view.
+    in property <int> reveal;
     in-out property <bool> open: true;
     // How wide it is (its right edge dragged); set-width keeps it.
     in-out property <length> width: 280px;

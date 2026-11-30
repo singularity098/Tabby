@@ -62,6 +62,8 @@ use tabby_core::view::{
 thread_local! {
     /// The app, for work finished on other threads.
     static APP: RefCell<Weak<RefCell<App>>> = const { RefCell::new(Weak::new()) };
+    /// Files dropped on the window, to open on the next tick.
+    static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What a layout was made for (see [`App::relayout`]).
@@ -171,7 +173,7 @@ impl App {
             let mut a = app.borrow_mut();
             a.init_ui();
             if let Some(p) = opts.open {
-                a.open_path(&p);
+                a.open_external(&p);
             } else if let Some(last) = a.s.song_to_reopen() {
                 a.reopen(last);
             }
@@ -216,6 +218,18 @@ impl App {
                 }
             }
         });
+        // Files dropped on the window open as if opened from outside (on
+        // the next tick: the app may be busy as the event comes).
+        {
+            use slint::winit_030::winit::event::WindowEvent;
+            use slint::winit_030::{EventResult, WinitWindowAccessor};
+            ui.window().on_winit_window_event(|_, e| {
+                if let WindowEvent::DroppedFile(p) = e {
+                    DROPPED.with(|d| d.borrow_mut().push(p.clone()));
+                }
+                EventResult::Propagate
+            });
+        }
         // Closing the window asks about unsaved changes.
         let weak = Rc::downgrade(&app);
         ui.window().on_close_requested(move || {
@@ -648,7 +662,7 @@ impl App {
         on!(app, f, on_print, |a| a.print());
         on!(app, f, on_open_recent, |a, i: i32| {
             if let Some(p) = a.s.settings.recent.get(i as usize).cloned() {
-                a.open_path(&p);
+                a.open_external(&p);
             }
         });
         on!(
@@ -1054,7 +1068,43 @@ impl App {
                 .add_filter("Everything Tabby reads", &upper(&all))
         };
         if let Some(p) = d.pick_file() {
-            self.open_path(&p);
+            self.open_external(&p);
+        }
+    }
+
+    /// Opens a file chosen outside the file browser (the command line, the
+    /// Open dialog, a drop, the recent files), the browser going to its
+    /// folder with it selected, to show the files beside it.
+    fn open_external(&mut self, p: &Path) {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        self.reveal_in_browser(&p);
+        self.open_path(&p);
+        // (Marking the file now open.)
+        self.filter_browser();
+    }
+
+    /// The file browser showing the folder `p` is in, `p` selected and
+    /// scrolled to.
+    fn reveal_in_browser(&mut self, p: &Path) {
+        let Some(dir) = p.parent().filter(|d| files::is_folder(d)) else {
+            return;
+        };
+        if self.in_results || self.browser_dir.as_deref() != Some(dir) {
+            self.browser_go(Some(dir.to_path_buf()));
+        }
+        let ui = self.ui();
+        let b = ui.global::<Browser>();
+        if let Some(i) = self.shown.iter().position(|&k| self.entries[k].path == p) {
+            b.set_selected(i as i32);
+            b.set_reveal(b.get_reveal() + 1);
+            // Again once the list is laid out (at start-up it isn't yet).
+            let weak = self.ui.clone();
+            slint::Timer::single_shot(StdDuration::from_millis(200), move || {
+                if let Some(ui) = weak.upgrade() {
+                    let b = ui.global::<Browser>();
+                    b.set_reveal(b.get_reveal() + 1);
+                }
+            });
         }
     }
 
@@ -2349,6 +2399,11 @@ impl App {
     /// browser's search.
     fn tick(&mut self) {
         self.take_search_results();
+        let dropped: Vec<PathBuf> = DROPPED.with(|d| d.borrow_mut().drain(..).collect());
+        // (Several at once: the first; one song is open at a time.)
+        if let Some(p) = dropped.first() {
+            self.open_external(p);
+        }
         if let Some(t) = self.toast_until {
             if Instant::now() >= t {
                 self.toast_until = None;

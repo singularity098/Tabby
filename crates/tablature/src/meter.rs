@@ -138,6 +138,71 @@ impl Meter {
         counts.iter().max_by_key(|c| c.1).map_or((4, 4), |c| c.0)
     }
 
+    /// The bars, starting where the music does (at 0 ms), as a song
+    /// written out from them is played: a first bar found starting before
+    /// the music is cut down to the part of it after 0 ms (a pickup bar, in
+    /// sixteenths) or left out, and one starting after it gets whole bars
+    /// put before it, then cut down the same way. Else every bar written
+    /// out would be played that much later (or earlier) than the music.
+    pub fn from_zero(&self) -> Meter {
+        let mut m = self.clone();
+        let Some(first) = m.bars.first().cloned() else {
+            return m;
+        };
+        let len = m.bar_end(0) - first.start_ms;
+        if len < 1.0 {
+            return m;
+        }
+        let sixteenth = len / (first.quarters() * 4.0).max(1.0);
+        // Bars like the first before it, until one starts by 0 ms.
+        let mut added = 0;
+        while m.bars[0].start_ms > sixteenth / 2.0 && added < 64 {
+            let b = &m.bars[0];
+            let before = Bar {
+                start_ms: b.start_ms - len,
+                beats: b.beats.iter().map(|t| t - len).collect(),
+                sig: b.sig,
+            };
+            m.bars.insert(0, before);
+            added += 1;
+        }
+        let start = m.bars[0].start_ms;
+        if start >= -sixteenth / 2.0 {
+            return m;
+        }
+        let end = m.bar_end(0);
+        let total = (m.bars[0].quarters() * 4.0).round().max(1.0) as u32;
+        let n = (end / sixteenth).round().clamp(0.0, total as f64) as u32;
+        if n == 0 {
+            if m.bars.len() > 1 {
+                m.bars.remove(0);
+            }
+            return m;
+        }
+        if n == total {
+            return m;
+        }
+        let sig = if n.is_multiple_of(4) {
+            ((n / 4) as u8, 4)
+        } else if n.is_multiple_of(2) {
+            ((n / 2) as u8, 8)
+        } else {
+            (n.min(32) as u8, 16)
+        };
+        let start = end - n as f64 * sixteenth;
+        let mut pickup = Bar {
+            start_ms: start,
+            beats: Vec::new(),
+            sig,
+        };
+        let beat = sixteenth * 4.0 * pickup.beat_quarters();
+        pickup.beats = (0..beats_in(sig))
+            .map(|k| start + k as f64 * beat)
+            .collect();
+        m.bars[0] = pickup;
+        m
+    }
+
     /// For turning times into quarter notes from the first bar's start.
     pub fn ruler(&self) -> Ruler<'_> {
         let mut q = Vec::with_capacity(self.bars.len());
@@ -814,6 +879,57 @@ mod tests {
             velocity: 100,
             legato: false,
         }
+    }
+
+    /// 4/4 bars of 2000 ms, the first starting at `start`.
+    fn four_four(start: f64, n: usize) -> Meter {
+        let bars: Vec<Bar> = (0..n)
+            .map(|i| {
+                let s = start + i as f64 * 2000.0;
+                Bar {
+                    start_ms: s,
+                    beats: (0..4).map(|b| s + b as f64 * 500.0).collect(),
+                    sig: (4, 4),
+                }
+            })
+            .collect();
+        Meter {
+            end_ms: start + n as f64 * 2000.0,
+            bars,
+            exact: false,
+        }
+    }
+
+    #[test]
+    fn a_bar_before_the_music_becomes_a_pickup() {
+        // Starting 1750 ms early: the 250 ms after 0 are two sixteenths.
+        let m = four_four(-1750.0, 3).from_zero();
+        assert_eq!(m.bars.len(), 3);
+        assert_eq!(m.bars[0].sig, (1, 8));
+        assert_eq!(m.bars[0].start_ms, 0.0);
+        assert_eq!(m.bars[0].beats, vec![0.0]);
+        assert_eq!(m.bars[1], four_four(-1750.0, 3).bars[1]);
+        assert!((m.bpm(0) - 120.0).abs() < 1e-9);
+        // Under half a sixteenth after 0: the bar is left out.
+        let m = four_four(-1990.0, 3).from_zero();
+        assert_eq!(m.bars.len(), 2);
+        assert_eq!(m.bars[0].start_ms, 10.0);
+        // Three beats in: a 3/4 pickup.
+        assert_eq!(four_four(-500.0, 2).from_zero().bars[0].sig, (3, 4));
+        // Starting at (about) 0: as it was.
+        assert_eq!(four_four(-20.0, 2).from_zero(), four_four(-20.0, 2));
+    }
+
+    #[test]
+    fn bars_are_added_before_a_late_start() {
+        // 4500 ms in: a one-beat pickup, then two whole bars, before it.
+        let m = four_four(4500.0, 2).from_zero();
+        assert_eq!(m.bars.len(), 5);
+        assert_eq!(m.bars[0].sig, (1, 4));
+        assert_eq!(m.bars[0].start_ms, 0.0);
+        assert_eq!(m.bars[1].start_ms, 500.0);
+        assert_eq!(m.bars[1].beats, vec![500.0, 1000.0, 1500.0, 2000.0]);
+        assert_eq!(m.bars[3].start_ms, 4500.0);
     }
 
     /// A tune in 4/4 (or 3/4) at `beat` ms a beat, starting at `offset`:

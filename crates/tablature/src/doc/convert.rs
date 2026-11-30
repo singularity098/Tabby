@@ -36,6 +36,8 @@ pub fn tuning_for(p: &Part) -> Vec<u8> {
 
 /// The parts as a document, in the bars of `meter`.
 pub fn from_parts(title: &str, parts: &[Part], meter: &Meter) -> Document {
+    // Played from 0 ms, as the music is.
+    let meter = &meter.from_zero();
     let mut tabs: Vec<(Tab, Tuning, usize)> = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         if p.notes.is_empty() {

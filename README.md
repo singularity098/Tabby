@@ -93,7 +93,9 @@ each other are lists, and the bar scrolls sideways with the wheel), the
 file to open it, a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
 every folder below the one shown, archives too; drag its right edge to
-make it wider for long names; the folders it switches between, their
+make it wider for long names; a file opened another way (Open, Open
+Recent, dropped on the window, or named on the command line) is shown
+there in its folder, among the files beside it; the folders it switches between, their
 order and the one it starts in are set in Settings), the **track and
 song** down the right (hidden and shown again by the button beside the
 gear; its **Merge** list merges another track into this one), the **tab**
