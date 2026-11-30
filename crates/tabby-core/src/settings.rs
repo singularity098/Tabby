@@ -29,6 +29,10 @@ pub struct Settings {
     pub zoom: f32,
     /// Linux: Wayland itself rather than XWayland.
     pub native_wayland: bool,
+    /// Desktop: starting Tabby again (or opening a file with it) brings the
+    /// window already open to the front, and opens the file there, rather
+    /// than opening a second window.
+    pub single_instance: bool,
     /// The tab's zoom.
     pub tab_scale: f32,
     /// Laid out on pages (else the screen view, the default: one sheet as
@@ -118,6 +122,7 @@ impl Default for Settings {
             fullscreen: false,
             zoom: 1.0,
             native_wayland: false,
+            single_instance: true,
             tab_scale: 1.0,
             pages: false,
             paper: "A4".into(),

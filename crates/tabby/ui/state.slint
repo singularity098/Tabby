@@ -266,6 +266,7 @@ export global Prefs {
     in property <string> tab-size;
     in property <string> zoom;
     in property <bool> native-wayland;
+    in property <bool> single-instance;
     in property <int> paper;
     callback set-paper(int);
     in property <bool> dark-pages: true;
@@ -289,6 +290,7 @@ export global Prefs {
     callback tab-size-step(int);
     callback zoom-step(int);
     callback toggle-native-wayland();
+    callback toggle-single-instance();
 }
 
 // The file browser down the left: the folders added, and the folder shown.

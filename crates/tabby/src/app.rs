@@ -729,6 +729,10 @@ impl App {
             a.s.settings.save();
         });
         on!(app, pr, on_zoom_step, |a, d: i32| a.zoom_by(d));
+        on!(app, pr, on_toggle_single_instance, |a| {
+            a.s.settings.single_instance = !a.s.settings.single_instance;
+            a.s.settings.save();
+        });
         on!(app, pr, on_toggle_native_wayland, |a| {
             a.s.settings.native_wayland = !a.s.settings.native_wayland;
             a.s.settings.save();
@@ -1075,7 +1079,7 @@ impl App {
     /// Opens a file chosen outside the file browser (the command line, the
     /// Open dialog, a drop, the recent files), the browser going to its
     /// folder with it selected, to show the files beside it.
-    fn open_external(&mut self, p: &Path) {
+    pub(crate) fn open_external(&mut self, p: &Path) {
         let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         self.reveal_in_browser(&p);
         self.open_path(&p);
@@ -2385,6 +2389,7 @@ impl App {
         )));
         p.set_zoom(ss(format!("{}%", (self.zoom() * 100.0).round())));
         p.set_native_wayland(self.s.settings.native_wayland);
+        p.set_single_instance(self.s.settings.single_instance);
         p.set_dark_pages(self.s.settings.dark_pages);
         ui.global::<Edit>()
             .set_dark_pages(self.s.settings.dark_pages);

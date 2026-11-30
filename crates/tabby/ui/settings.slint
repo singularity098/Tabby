@@ -192,6 +192,11 @@ export component SettingsPanel inherits Rectangle {
                         Stepper { text: Prefs.zoom; step(d) => { Prefs.zoom-step(d); } }
                     }
                     if !Theme.mobile: SettingRow {
+                        label: "Allow only one instance";
+                        detail: "Starting Tabby again, or opening a file with it, comes back to this window";
+                        Toggle { y: (parent.height - self.height) / 2; checked: Prefs.single-instance; toggled => { Prefs.toggle-single-instance(); } }
+                    }
+                    if !Theme.mobile: SettingRow {
                         label: "Native Wayland";
                         detail: "Rather than XWayland (from the next start)";
                         Toggle { y: (parent.height - self.height) / 2; checked: Prefs.native-wayland; toggled => { Prefs.toggle-native-wayland(); } }
