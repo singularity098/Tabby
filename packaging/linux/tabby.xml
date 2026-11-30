@@ -2,14 +2,17 @@
 <!-- The tab files Tabby opens, for the desktop's MIME database
      (shared-mime-info): installed as mime/packages/tabby.xml below a data
      folder (~/.local/share), then update-mime-database. Each type's icon is
-     named after it (application-x-guitar-pro.svg...), in the icon theme's
-     mimetypes folder. -->
+     named "tabby-" and the type (tabby-application-x-guitar-pro.svg...), in
+     the icon theme's mimetypes folder: KDE shortens an icon name its theme
+     lacks (application-x-tef -> application-x-generic) before it looks in
+     hicolor, so an unprefixed icon would lose to Breeze's generic one. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <!-- Guitar Pro 3, 4 and 5 are told apart (by the version in the file's
        header) so each gets its own icon; application/x-guitar-pro is what
        they all are, and what Android opens. -->
   <mime-type type="application/x-guitar-pro">
     <comment>Guitar Pro tablature</comment>
+    <icon name="tabby-application-x-guitar-pro"/>
     <acronym>GP</acronym>
     <expanded-acronym>Guitar Pro</expanded-acronym>
     <magic priority="40">
@@ -20,6 +23,7 @@
        tells them apart. -->
   <mime-type type="application/x-guitar-pro-1">
     <comment>Guitar Pro 1 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-1"/>
     <sub-class-of type="application/x-guitar-pro"/>
     <magic priority="50">
       <match type="string" offset="1" value="FICHIER GUITARE PRO v1"/>
@@ -28,6 +32,7 @@
   </mime-type>
   <mime-type type="application/x-guitar-pro-2">
     <comment>Guitar Pro 2 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-2"/>
     <sub-class-of type="application/x-guitar-pro"/>
     <magic priority="50">
       <match type="string" offset="1" value="FICHIER GUITAR PRO v2"/>
@@ -36,6 +41,7 @@
   </mime-type>
   <mime-type type="application/x-guitar-pro-3">
     <comment>Guitar Pro 3 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-3"/>
     <sub-class-of type="application/x-guitar-pro"/>
     <magic priority="50">
       <match type="string" offset="1" value="FICHIER GUITAR PRO v3"/>
@@ -44,6 +50,7 @@
   </mime-type>
   <mime-type type="application/x-guitar-pro-4">
     <comment>Guitar Pro 4 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-4"/>
     <sub-class-of type="application/x-guitar-pro"/>
     <magic priority="50">
       <match type="string" offset="1" value="FICHIER GUITAR PRO v4"/>
@@ -52,6 +59,7 @@
   </mime-type>
   <mime-type type="application/x-guitar-pro-5">
     <comment>Guitar Pro 5 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-5"/>
     <sub-class-of type="application/x-guitar-pro"/>
     <magic priority="50">
       <match type="string" offset="1" value="FICHIER GUITAR PRO v5"/>
@@ -60,6 +68,7 @@
   </mime-type>
   <mime-type type="application/x-guitar-pro-6">
     <comment>Guitar Pro 6 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-6"/>
     <magic priority="50">
       <match type="string" offset="0" value="BCFZ"/>
       <match type="string" offset="0" value="BCFS"/>
@@ -68,11 +77,13 @@
   </mime-type>
   <mime-type type="application/x-guitar-pro-7">
     <comment>Guitar Pro 7 or 8 tablature</comment>
+    <icon name="tabby-application-x-guitar-pro-7"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.gp"/>
   </mime-type>
   <mime-type type="application/x-ptb">
     <comment>Power Tab tablature</comment>
+    <icon name="tabby-application-x-ptb"/>
     <acronym>PTB</acronym>
     <expanded-acronym>Power Tab</expanded-acronym>
     <magic priority="50">
@@ -80,19 +91,25 @@
     </magic>
     <glob pattern="*.ptb"/>
   </mime-type>
-  <!-- TablEdit 3 and later have "tbed" in their header; TablEdit 2's
-       files have nothing to know them by but the name. -->
+  <!-- TablEdit 3 has "tbed" in its header, and "debt" from 3.06 on;
+       TablEdit 2's files have nothing to know them by but the name. The
+       glob outweighs the plain *.tef types other programs define (Wine
+       gives Guitar Pro's application/x-wine-extension-tef), which would
+       otherwise win the tie for files the magic doesn't settle. -->
   <mime-type type="application/x-tef">
     <comment>TablEdit tablature</comment>
+    <icon name="tabby-application-x-tef"/>
     <acronym>TEF</acronym>
     <expanded-acronym>TablEdit</expanded-acronym>
     <magic priority="50">
       <match type="string" offset="56" value="tbed"/>
+      <match type="string" offset="56" value="debt"/>
     </magic>
-    <glob pattern="*.tef"/>
+    <glob pattern="*.tef" weight="60"/>
   </mime-type>
   <mime-type type="application/vnd.recordare.musicxml+xml">
     <comment>MusicXML score</comment>
+    <icon name="tabby-application-vnd.recordare.musicxml+xml"/>
     <sub-class-of type="application/xml"/>
     <root-XML namespaceURI="" localName="score-partwise"/>
     <root-XML namespaceURI="" localName="score-timewise"/>
@@ -100,6 +117,7 @@
   </mime-type>
   <mime-type type="application/vnd.recordare.musicxml">
     <comment>Compressed MusicXML score</comment>
+    <icon name="tabby-application-vnd.recordare.musicxml"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.mxl"/>
   </mime-type>

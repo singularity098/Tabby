@@ -13,7 +13,8 @@ from fontTools.pens.transformPen import TransformPen
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mimetypes")
 
-# MIME type (as tabby.xml names it, "/" -> "-"), band label, gradient colours
+# MIME type (as tabby.xml names it, "/" -> "-"), band label, gradient colours.
+# The file is "tabby-" and the type, the icon name tabby.xml gives it.
 ICONS = [
     ("application-x-guitar-pro",                "GP",   "#9b6bff", "#d04dff"),
     ("application-x-guitar-pro-1",              "GP1",  "#e8e8ff", "#8f96c8"),
@@ -75,5 +76,5 @@ def icon(label, c1, c2, zipped):
 
 os.makedirs(OUT, exist_ok=True)
 for name, label, c1, c2 in ICONS:
-    with open(os.path.join(OUT, name + ".svg"), "w") as f:
+    with open(os.path.join(OUT, "tabby-" + name + ".svg"), "w") as f:
         f.write(icon(label, c1, c2, name.endswith("musicxml")))

@@ -11,6 +11,7 @@ bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps="$data/applications"
 icons="$data/icons/hicolor/scalable"
+# Each type's icon is named "tabby-" and the type (tabby-application-x-tef).
 types=$(sed -n 's/.*<mime-type type="\([^"]*\)".*/\1/p' "$here/tabby.xml" | tr / -)
 
 refresh() {
@@ -24,7 +25,7 @@ refresh() {
 
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$bin/tabby" "$apps/tabby.desktop" "$icons/apps/tabby.svg" "$data/mime/packages/tabby.xml"
-    for t in $types; do rm -f "$icons/mimetypes/$t.svg"; done
+    for t in $types; do rm -f "$icons/mimetypes/tabby-$t.svg" "$icons/mimetypes/$t.svg"; done
     refresh
     echo "Tabby is uninstalled (your settings are left in ~/.config/tabby)."
     exit 0
@@ -35,8 +36,10 @@ install -m 755 "$here/tabby" "$bin/tabby"
 install -m 644 "$here/tabby-icon.svg" "$icons/apps/tabby.svg"
 install -m 644 "$here/tabby.xml" "$data/mime/packages/tabby.xml"
 for t in $types; do
-    if [ -f "$here/mimetypes/$t.svg" ]; then
-        install -m 644 "$here/mimetypes/$t.svg" "$icons/mimetypes/$t.svg"
+    # Icons named after the bare type, from before they had the prefix.
+    rm -f "$icons/mimetypes/$t.svg"
+    if [ -f "$here/mimetypes/tabby-$t.svg" ]; then
+        install -m 644 "$here/mimetypes/tabby-$t.svg" "$icons/mimetypes/tabby-$t.svg"
     fi
 done
 # The entry runs the program by its full path: ~/.local/bin is not on every

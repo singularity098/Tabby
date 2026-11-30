@@ -205,7 +205,12 @@ with *Open With* or in System Settings → File Associations. Each type has
 its own icon, a dark page with a colour band naming the format, in a
 colour for each Guitar Pro generation (GP1 to GP6, and GP7+ for the `.gp`
 files of Guitar Pro 7 and 8) and red for Power Tab; `packaging/linux/make-icons.py` draws them
-into `packaging/linux/mimetypes/`.
+into `packaging/linux/mimetypes/`. Their names start with `tabby-`
+(`tabby-application-x-tef`): KDE shortens an icon name its theme lacks to a
+generic one before it looks in hicolor, so an unprefixed icon never showed.
+TEF files are claimed with a heavier glob than the plain `*.tef` types other
+programs define (Guitar Pro under Wine, say), since TablEdit 2's files have
+no header to tell them by.
 
 ## Building
 
