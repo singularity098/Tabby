@@ -190,7 +190,7 @@ Every push builds, on the repository's Actions tab:
   desktop entry, and the tab file types it opens (needs glibc 2.35 or newer,
   ALSA and fontconfig);
 * `Tabby-<version>-windows-x86_64.zip`: a portable `tabby.exe`;
-* `Tabby-<version>.apk`: Android 8 or newer, arm64.
+* `Tabby-<version>-android-arm64.apk`: Android 8 or newer, arm64.
 
 A `v*` tag attaches them to a GitHub release.
 

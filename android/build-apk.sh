@@ -8,7 +8,7 @@
 # Needs ANDROID_HOME (SDK with platform 35 and build-tools), ANDROID_NDK_HOME,
 # the Rust target aarch64-linux-android, cargo-ndk, and Gradle 8.
 # The APK lands in android/app/build/outputs/apk/<type>/, named
-# Tabby-<version>.apk (Tabby-<version>-debug.apk for debug builds). Release
+# Tabby-<version>-android-arm64.apk (Tabby-<version>-android-arm64-debug.apk for debug builds). Release
 # builds are signed with the key TABBY_KEYSTORE names (and
 # TABBY_KEYSTORE_PASSWORD, TABBY_KEY_ALIAS, TABBY_KEY_PASSWORD), else with
 # the debug key.
