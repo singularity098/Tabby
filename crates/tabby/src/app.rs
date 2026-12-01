@@ -733,6 +733,10 @@ impl App {
             a.s.settings.single_instance = !a.s.settings.single_instance;
             a.s.settings.save();
         });
+        on!(app, pr, on_toggle_single_tap, |a| {
+            a.s.settings.single_tap = !a.s.settings.single_tap;
+            a.s.settings.save();
+        });
         on!(app, pr, on_toggle_native_wayland, |a| {
             a.s.settings.native_wayland = !a.s.settings.native_wayland;
             a.s.settings.save();
@@ -2390,6 +2394,9 @@ impl App {
         p.set_zoom(ss(format!("{}%", (self.zoom() * 100.0).round())));
         p.set_native_wayland(self.s.settings.native_wayland);
         p.set_single_instance(self.s.settings.single_instance);
+        p.set_single_tap(self.s.settings.single_tap);
+        ui.global::<Browser>()
+            .set_single_tap(self.s.settings.single_tap);
         p.set_dark_pages(self.s.settings.dark_pages);
         ui.global::<Edit>()
             .set_dark_pages(self.s.settings.dark_pages);

@@ -59,11 +59,14 @@ component FileRow inherits Rectangle {
         }
     }
     touch := TouchArea {
-        clicked => { root.select(); }
-        double-clicked => { root.activate(); }
+        clicked => {
+            root.select();
+            if Browser.single-tap { root.activate(); }
+        }
+        double-clicked => { if !Browser.single-tap { root.activate(); } }
     }
     Tip {
-        text: root.item.kind == 1 ? "Double-click to open" : root.item.kind == 2 ? "Double-click to import as tab" : root.item.kind == 3 ? "Double-click to look inside" : root.item.kind == 4 ? "Double-click to import this tune as tab" : "";
+        text: (Browser.single-tap ? "Click" : "Double-click") + (root.item.kind == 1 ? " to open" : root.item.kind == 2 ? " to import as tab" : root.item.kind == 3 ? " to look inside" : root.item.kind == 4 ? " to import this tune as tab" : "");
         hover: touch.has-hover && root.item.kind > 0;
         pressed: touch.pressed;
     }

@@ -139,6 +139,11 @@ export component SettingsPanel inherits Rectangle {
                         BigButton { text: "Add…"; icon-line: Icons.folder-line; tip: "Pick a folder in the system's folder picker"; clicked => { Prefs.choose-lib-dir(); } }
                         BigButton { text: "Add the browser's folder"; tip: Prefs.browser-dir; clicked => { Prefs.use-browser-dir(); } }
                     }
+                    SettingRow {
+                        label: "Open with a single tap";
+                        detail: "A single tap or click opens a file in the browser, rather than a double one";
+                        Toggle { y: (parent.height - self.height) / 2; checked: Prefs.single-tap; toggled => { Prefs.toggle-single-tap(); } }
+                    }
                 }
                 SectionTitle { text: "LOOK"; }
                 Card {
