@@ -367,11 +367,18 @@ pub fn layout(
             staff_top + 4.0 * sp + below_room + 10.0,
         )
     } else {
+        // The marks' lanes go up from the tab into the headings' room:
+        // with words or chord names (lane 3) or P.M. and let ring (lane
+        // 2) above the tab, the tab moves down to keep them clear of the
+        // tempo, marker and ending.
+        let tab_top = style
+            .above
+            .max(head_h - 4.0 + 30.0 + top_lane(t) as f32 * LANE);
         (
-            style.above,
-            style.above,
-            style.above - 30.0,
-            style.above + tab_h + style.below,
+            tab_top,
+            tab_top,
+            tab_top - 30.0,
+            tab_top + tab_h + style.below,
         )
     };
     let out_style = StyleOut {
@@ -852,8 +859,8 @@ pub fn layout(
     let mut texts = Vec::new();
     let height = match style.page {
         None => {
-            // The title across the top, as on the first page.
-            let top = screen_title(doc, width, &mut texts);
+            // The title block across the top, as on the first page.
+            let top = title_block(doc, t, width, 12.0, 18.0, &mut texts);
             for row in rows.iter_mut() {
                 row.y += top;
             }
@@ -861,7 +868,7 @@ pub fn layout(
         }
         Some(p) => {
             let page_top = |k: usize| k as f32 * (p.h + p.gap);
-            let mut y = p.margin + title_block(doc, t, &p, &mut texts);
+            let mut y = title_block(doc, t, p.w, p.margin, p.margin, &mut texts);
             let mut k = 0;
             let mut on_page = 0;
             for row in rows.iter_mut() {
@@ -919,51 +926,21 @@ pub fn layout(
     }
 }
 
-/// The title and who it's by, centred over the screen view's rows.
-/// Returns their height.
-fn screen_title(doc: &Document, width: f32, texts: &mut Vec<PageText>) -> f32 {
-    let i = &doc.info;
-    let title = i.title.trim();
-    if title.is_empty() {
-        return 12.0;
-    }
-    let cx = width / 2.0;
-    let mut y = 18.0;
-    texts.push(PageText {
-        x: cx,
-        y,
-        text: title.to_string(),
-        size: 24.0,
-        align: 1,
-        bold: true,
-    });
-    y += 36.0;
-    let by: Vec<&str> = [&i.subtitle, &i.artist]
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if !by.is_empty() {
-        texts.push(PageText {
-            x: cx,
-            y,
-            text: by.join(" · "),
-            size: 14.0,
-            align: 1,
-            bold: false,
-        });
-        y += 24.0;
-    }
-    y + 6.0
-}
-
 /// The first page's title block: the title, subtitle and artist across
-/// the middle, who wrote it on the right, the instrument on the left.
-/// Returns its height.
-fn title_block(doc: &Document, t: &Track, p: &Page, texts: &mut Vec<PageText>) -> f32 {
+/// the middle, who wrote it on the right, the instrument and its tuning on
+/// the left; the same across the top of the screen view. `w` wide, `side`
+/// in from its edges, from `top` down. Returns where it ends.
+fn title_block(
+    doc: &Document,
+    t: &Track,
+    w: f32,
+    side: f32,
+    top: f32,
+    texts: &mut Vec<PageText>,
+) -> f32 {
     let i = &doc.info;
-    let cx = p.w / 2.0;
-    let mut y = p.margin;
+    let cx = w / 2.0;
+    let mut y = top;
     let add = |texts: &mut Vec<PageText>,
                x: f32,
                y: f32,
@@ -1015,7 +992,7 @@ fn title_block(doc: &Document, t: &Track, p: &Page, texts: &mut Vec<PageText>) -
     for (k, s) in right.iter().enumerate() {
         add(
             texts,
-            p.w - p.margin,
+            w - side,
             y + k as f32 * 16.0,
             s.clone(),
             11.0,
@@ -1024,18 +1001,27 @@ fn title_block(doc: &Document, t: &Track, p: &Page, texts: &mut Vec<PageText>) -
         );
     }
     for (k, s) in left.iter().enumerate() {
-        add(
-            texts,
-            p.margin,
-            y + k as f32 * 16.0,
-            s.clone(),
-            11.0,
-            0,
-            false,
-        );
+        add(texts, side, y + k as f32 * 16.0, s.clone(), 11.0, 0, false);
     }
-    y += right.len().max(left.len()) as f32 * 16.0 + 18.0;
-    y - p.margin
+    y + right.len().max(left.len()) as f32 * 16.0 + 18.0
+}
+
+/// How far apart the marks' lanes are (as [`crate::paint::lane_y`] has them).
+pub const LANE: f32 = 12.5;
+
+/// The highest of the marks' lanes the track puts anything in (see
+/// [`place_beat`]).
+fn top_lane(t: &Track) -> u8 {
+    let mut top = 1;
+    for b in t.bars.iter().flat_map(|bar| bar.voices.iter().flatten()) {
+        if b.text.is_some() || b.fx.chord.is_some() {
+            return 3;
+        }
+        if b.fx.tremolo_bar.is_some() || b.notes.iter().any(|n| n.fx.palm_mute || n.fx.let_ring) {
+            top = 2;
+        }
+    }
+    top
 }
 
 /// Puts a beat's notes and marks into the row.

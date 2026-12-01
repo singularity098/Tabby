@@ -139,7 +139,14 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
                             .clickable { path = d.path }
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(d.label, color = if (here) Color.Black else look.text, fontSize = 13.sp) }
+                    ) {
+                        // The one the browser starts in has the house.
+                        val ink = if (here) Color.Black else look.text
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (d.home) SvgIcon(Icons.homeLine, tint = ink, size = 15.dp)
+                            Text(d.label, color = ink, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }

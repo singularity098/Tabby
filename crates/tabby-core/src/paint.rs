@@ -135,7 +135,7 @@ pub fn string_y(l: &Layout, s: f32) -> f32 {
 
 /// The lane above the staff a mark sits in (its text's top).
 pub fn lane_y(l: &Layout, lane: u8) -> f32 {
-    l.style.lanes - lane as f32 * 12.5
+    l.style.lanes - lane as f32 * crate::layout::LANE
 }
 
 pub fn paint(l: &Layout) -> Vec<PaintedRow> {

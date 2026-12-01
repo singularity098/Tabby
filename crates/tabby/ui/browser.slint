@@ -157,12 +157,24 @@ export component BrowserPanel inherits Rectangle {
                     alignment: start;
                     for d[i] in Browser.dirs: Rectangle {
                         height: 30px;
-                        width: chip-text.preferred-width + 22px;
+                        width: chip-text.preferred-width + 22px + (d.home ? 19px : 0);
                         border-radius: 15px;
                         background: d.current ? Theme.paint : dt.pressed ? Theme.pressed : Theme.surface-2;
                         border-width: d.current ? 0 : 1px;
                         border-color: dt.has-hover ? Theme.border-hover : Theme.border;
+                        // The one the browser starts in has the house.
+                        if d.home: Icon {
+                            x: 11px;
+                            y: (parent.height - self.height) / 2;
+                            width: 15px;
+                            height: 15px;
+                            line: Icons.home-line;
+                            weight: 1.8;
+                            tint: d.current ? Theme.on-paint : Theme.text;
+                        }
                         chip-text := Text {
+                            x: d.home ? 30px : 11px;
+                            width: self.preferred-width;
                             text: d.label;
                             color: d.current ? Theme.on-paint : Theme.text;
                             font-size: Theme.font-small;

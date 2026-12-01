@@ -61,8 +61,8 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   both play kept once), fingered afresh on the first track's instrument.
   Undo takes it apart.
 * **Screen view and printing**: rows as wide as the window (the default,
-  the title over them too), or the song on A4 or Letter pages with its
-  title, artist, writers and tuning on the first page and page numbers, as
+  with the song's title, artist, writers and tuning over them), or the
+  song on A4 or Letter pages with all that on the first page and page numbers, as
   it prints (Print opens the pages as a PDF; Save as can write the PDF).
   A bar too long for a row (a shred run of thirty-seconds) wraps onto the
   next, broken on a beat. The view, the notation shown and dark or white pages are set in
@@ -99,7 +99,7 @@ every folder below the one shown, archives too; drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
 Recent, dropped on the window, or named on the command line) is shown
 there in its folder, among the files beside it; the folders it switches between, their
-order and the one it starts in are set in Settings), the **track and
+order and the one it starts in (marked with a house) are set in Settings), the **track and
 song** down the right (hidden and shown again by the button beside the
 gear; its **Merge** list merges another track into this one), the **tab**
 (or its pages) in between, and the
