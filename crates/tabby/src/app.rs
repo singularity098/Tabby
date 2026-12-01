@@ -223,9 +223,30 @@ impl App {
         {
             use slint::winit_030::winit::event::WindowEvent;
             use slint::winit_030::{EventResult, WinitWindowAccessor};
-            ui.window().on_winit_window_event(|_, e| {
-                if let WindowEvent::DroppedFile(p) = e {
-                    DROPPED.with(|d| d.borrow_mut().push(p.clone()));
+            let weak = ui.as_weak();
+            ui.window().on_winit_window_event(move |w, e| {
+                match e {
+                    WindowEvent::DroppedFile(p) => {
+                        DROPPED.with(|d| d.borrow_mut().push(p.clone()));
+                    }
+                    // Maximised or restored however it happened (the window
+                    // manager too: dragging a maximised window's title bar
+                    // restores it), so the restore button and the resize
+                    // edges follow.
+                    WindowEvent::Resized(_) => {
+                        let mut maximized = None;
+                        w.with_winit_window(|w| {
+                            if w.is_minimized() != Some(true) && w.fullscreen().is_none() {
+                                maximized = Some(w.is_maximized());
+                            }
+                        });
+                        if let (Some(m), Some(ui)) = (maximized, weak.upgrade()) {
+                            if ui.get_window_maximized() != m {
+                                ui.set_window_maximized(m);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
                 EventResult::Propagate
             });
