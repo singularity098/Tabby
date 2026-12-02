@@ -33,6 +33,9 @@ pub struct Settings {
     /// window already open to the front, and opens the file there, rather
     /// than opening a second window.
     pub single_instance: bool,
+    /// A single click of the mouse opens a file in the file browser (else
+    /// a double-click does). A finger always opens with a tap.
+    pub single_click: bool,
     /// The tab's zoom.
     pub tab_scale: f32,
     /// Laid out on pages (else the screen view, the default: one sheet as
@@ -123,6 +126,7 @@ impl Default for Settings {
             zoom: 1.0,
             native_wayland: false,
             single_instance: true,
+            single_click: true,
             tab_scale: 1.0,
             pages: false,
             paper: "A4".into(),

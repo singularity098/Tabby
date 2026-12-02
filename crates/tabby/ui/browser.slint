@@ -58,17 +58,17 @@ component FileRow inherits Rectangle {
             max-width: min(self.preferred-width, root.width * 0.45);
         }
     }
-    // A finger opens with a tap; a mouse selects with a click and opens
-    // with a double-click.
+    // A finger opens with a tap; a mouse opens with a click (Open with a
+    // single click), or selects with a click and opens with a double-click.
     touch := TouchArea {
         clicked => {
             root.select();
-            if Theme.finger || Theme.mobile { root.activate(); }
+            if Theme.finger || Theme.mobile || Browser.single-click { root.activate(); }
         }
-        double-clicked => { if !(Theme.finger || Theme.mobile) { root.activate(); } }
+        double-clicked => { if !(Theme.finger || Theme.mobile || Browser.single-click) { root.activate(); } }
     }
     Tip {
-        text: "Double-click" + (root.item.kind == 1 ? " to open" : root.item.kind == 2 ? " to import as tab" : root.item.kind == 3 ? " to look inside" : root.item.kind == 4 ? " to import this tune as tab" : "");
+        text: (Browser.single-click ? "Click" : "Double-click") + (root.item.kind == 1 ? " to open" : root.item.kind == 2 ? " to import as tab" : root.item.kind == 3 ? " to look inside" : root.item.kind == 4 ? " to import this tune as tab" : "");
         hover: touch.has-hover && root.item.kind > 0;
         pressed: touch.pressed;
     }

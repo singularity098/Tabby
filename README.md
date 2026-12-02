@@ -96,8 +96,9 @@ the beat's effects, inserting and deleting beats, the bar's time signature,
 tempo, key, repeats, ending, marker and swing, and inserting, adding,
 clearing, deleting, copying, cutting and pasting bars: choices that exclude
 each other are lists, and the bar scrolls sideways with the wheel), the
-**file browser** down the left (add folders with **+**; double-click a tab
-file to open it (or tap it, on a touch screen), a MIDI file or chiptune to import it, and a zip, 7z, RAR
+**file browser** down the left (add folders with **+**; click a tab
+file to open it (tap it, on a touch screen; double-click it, with *Open
+with a single click* off in Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
 every folder below the one shown, archives too; drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
@@ -114,7 +115,8 @@ stop, previous bar, play, next bar, loop, the fretboard and follow in the
 middle; and
 the original music or SoundFont and the volume on the right). The
 settings (the SoundFont folder or a single SoundFont file, hearing notes
-as they are typed, reopening the last song, the file browser's folders, the theme, the view (screen or pages; staff and tab, or
+as they are typed, reopening the last song, the file browser's folders and
+single-click opening, the theme, the view (screen or pages; staff and tab, or
 either alone), dark pages, the paper, the tab's zoom, the window's zoom,
 only one instance, native Wayland) slide in from
 the gear in the title bar. Ctrl+wheel
@@ -238,6 +240,27 @@ its emulators' C and C++ built with them. The Android APK:
 Gradle (see `.github/workflows/android.yml`). `cargo run -p tabby-core
 --example demo -- demo.gp5` writes a demo song.
 
+### Fuzzing
+
+`fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
+targets for the tab readers, fed made-up and broken files: `tab_read`
+reads a file in every format Tabby opens, writes it back out in every
+format it saves and reads that again; `tab_layout` lays out what it read.
+Run them now and then, by hand (nothing runs them on a schedule):
+
+```bash
+rustup toolchain install nightly
+cargo install cargo-fuzz
+cd fuzz
+cargo +nightly fuzz run -O tab_read corpus/tab_read seeds -- -max_total_time=1200
+```
+
+or from GitHub: Actions, *Fuzz*, *Run workflow* (pick a target and how
+long; files that crash it are kept as the run's `fuzz-artifacts`). A crash
+is replayed with `cargo +nightly fuzz run -O tab_read artifacts/tab_read/crash-...`.
+`seeds/` is where each run starts: Tabby's test files, saved again as Guitar
+Pro 5 and MusicXML.
+
 ## Layout
 
 ```
@@ -254,6 +277,7 @@ crates/
   tabby-android/  the Android app's engine, exposed to Kotlin through UniFFI
   uniffi-bindgen/ generates tabby-android's Kotlin bindings
 android/          the Android app: the Compose UI in Kotlin, and build-apk.sh
+fuzz/             fuzz targets for the file readers (see Fuzzing)
 packaging/        the Linux desktop entry, file types and install.sh, the
                   Windows icon and manifest
 ```

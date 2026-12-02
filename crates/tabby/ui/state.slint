@@ -267,6 +267,8 @@ export global Prefs {
     in property <string> zoom;
     in property <bool> native-wayland;
     in property <bool> single-instance;
+    in property <bool> single-click;
+    callback toggle-single-click();
     in property <int> paper;
     callback set-paper(int);
     in property <bool> dark-pages: true;
@@ -302,6 +304,8 @@ export global Browser {
     in property <bool> can-up;
     in property <string> status;
     in-out property <int> selected: -1;
+    // A single mouse click opens an entry (else a double-click does).
+    in property <bool> single-click;
     in-out property <string> filter;
     in property <int> serial;
     // Changed to scroll the selected entry into view.
