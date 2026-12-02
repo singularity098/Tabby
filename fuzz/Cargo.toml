@@ -1,0 +1,35 @@
+[package]
+name = "tabby-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tablature = { path = "../crates/tablature" }
+tabby-core = { path = "../crates/tabby-core", default-features = false }
+
+# Not part of Tabby's workspace: built with cargo-fuzz on a nightly toolchain.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "tab_read"
+path = "fuzz_targets/tab_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tab_layout"
+path = "fuzz_targets/tab_layout.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
