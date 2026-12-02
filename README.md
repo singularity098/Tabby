@@ -97,8 +97,7 @@ tempo, key, repeats, ending, marker and swing, and inserting, adding,
 clearing, deleting, copying, cutting and pasting bars: choices that exclude
 each other are lists, and the bar scrolls sideways with the wheel), the
 **file browser** down the left (add folders with **+**; double-click a tab
-file to open it (or click it once, with *Open with a single tap* on in
-Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
+file to open it (or tap it, on a touch screen), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
 every folder below the one shown, archives too; drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
@@ -115,8 +114,7 @@ stop, previous bar, play, next bar, loop, the fretboard and follow in the
 middle; and
 the original music or SoundFont and the volume on the right). The
 settings (the SoundFont folder or a single SoundFont file, hearing notes
-as they are typed, reopening the last song, the file browser's folders and
-single-tap opening, the theme, the view (screen or pages; staff and tab, or
+as they are typed, reopening the last song, the file browser's folders, the theme, the view (screen or pages; staff and tab, or
 either alone), dark pages, the paper, the tab's zoom, the window's zoom,
 only one instance, native Wayland) slide in from
 the gear in the title bar. Ctrl+wheel

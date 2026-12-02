@@ -221,11 +221,30 @@ impl App {
         // Files dropped on the window open as if opened from outside (on
         // the next tick: the app may be busy as the event comes).
         {
-            use slint::winit_030::winit::event::WindowEvent;
+            use slint::winit_030::winit::event::{ElementState, WindowEvent};
             use slint::winit_030::{EventResult, WinitWindowAccessor};
             let weak = ui.as_weak();
             ui.window().on_winit_window_event(move |w, e| {
                 match e {
+                    // A touch screen comes as touches, not mouse presses
+                    // (winit drops the mouse presses the system makes of
+                    // them): the file browser then opens with a tap, as
+                    // on a phone, and with a double-click again once the
+                    // mouse is back. Set before Slint sees the touch.
+                    WindowEvent::Touch(_) => {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.global::<Theme>().set_finger(true);
+                        }
+                    }
+                    WindowEvent::MouseInput {
+                        state: ElementState::Pressed,
+                        ..
+                    }
+                    | WindowEvent::MouseWheel { .. } => {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.global::<Theme>().set_finger(false);
+                        }
+                    }
                     WindowEvent::DroppedFile(p) => {
                         DROPPED.with(|d| d.borrow_mut().push(p.clone()));
                     }
@@ -752,10 +771,6 @@ impl App {
         on!(app, pr, on_zoom_step, |a, d: i32| a.zoom_by(d));
         on!(app, pr, on_toggle_single_instance, |a| {
             a.s.settings.single_instance = !a.s.settings.single_instance;
-            a.s.settings.save();
-        });
-        on!(app, pr, on_toggle_single_tap, |a| {
-            a.s.settings.single_tap = !a.s.settings.single_tap;
             a.s.settings.save();
         });
         on!(app, pr, on_toggle_native_wayland, |a| {
@@ -2415,9 +2430,6 @@ impl App {
         p.set_zoom(ss(format!("{}%", (self.zoom() * 100.0).round())));
         p.set_native_wayland(self.s.settings.native_wayland);
         p.set_single_instance(self.s.settings.single_instance);
-        p.set_single_tap(self.s.settings.single_tap);
-        ui.global::<Browser>()
-            .set_single_tap(self.s.settings.single_tap);
         p.set_dark_pages(self.s.settings.dark_pages);
         ui.global::<Edit>()
             .set_dark_pages(self.s.settings.dark_pages);
