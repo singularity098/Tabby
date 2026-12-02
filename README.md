@@ -5,7 +5,9 @@ interface on the desktop (Linux and Windows) and a native
 [Jetpack Compose](https://developer.android.com/compose) one on Android, in
 the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 
-![Tabby editing a song](docs/screenshot.png)
+![Tabby on the desktop, editing a song](docs/screenshot.webp)
+
+<img src="docs/screenshot-android.jpg" alt="Tabby on Android, the same song" width="300">
 
 * **Opens and saves tab files**: Guitar Pro 1 and 2 (GTP), Guitar Pro 3, 4
   and 5 (GP3, GP4, GP5), Guitar Pro 6 (GPX), Guitar Pro 7 and 8 (GP), Power
@@ -88,12 +90,15 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
 
 The window is laid out as Chippy's: **tracks** along the top (click one to
 edit it; **M** mutes, **S** solos, **+** adds a guitar, bass, drum or
-7-string track), the **edit bar** under them (the view, the note value,
-dots, tuplet, voice, dynamics, the note's and the beat's effects, the bar's
-time signature, tempo, key, repeats, ending and marker: choices that exclude
+7-string track), the **edit bar** under them (the note value,
+dots, tuplet, rest, voice, dynamics, Fret and String buttons, the note's and
+the beat's effects, inserting and deleting beats, the bar's time signature,
+tempo, key, repeats, ending, marker and swing, and inserting, adding,
+clearing, deleting, copying, cutting and pasting bars: choices that exclude
 each other are lists, and the bar scrolls sideways with the wheel), the
 **file browser** down the left (add folders with **+**; double-click a tab
-file to open it, a MIDI file or chiptune to import it, and a zip, 7z, RAR
+file to open it (or click it once, with *Open with a single tap* on in
+Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
 every folder below the one shown, archives too; drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
@@ -109,14 +114,21 @@ left, clicking the speedometer for 100% again; the metronome, count-in,
 stop, previous bar, play, next bar, loop, the fretboard and follow in the
 middle; and
 the original music or SoundFont and the volume on the right). The
-settings (the SoundFont folder, the file browser's folders, the theme,
-the view (screen or pages; staff and tab, or either alone), dark pages,
-the paper, the tab's zoom, the window's zoom) slide in from
+settings (the SoundFont folder or a single SoundFont file, hearing notes
+as they are typed, reopening the last song, the file browser's folders and
+single-tap opening, the theme, the view (screen or pages; staff and tab, or
+either alone), dark pages, the paper, the tab's zoom, the window's zoom,
+only one instance, native Wayland) slide in from
 the gear in the title bar. Ctrl+wheel
 over the tab zooms it (its pages fit the width at 100%). The window opens
 where it was last time, as big as it was, maximised if it was, and the song
 open when Tabby was closed opens again, the cursor on its bar (turned off in
 Settings, under Start-up; a file named on the command line opens instead).
+Only one Tabby runs at a time (a setting, on by default): starting it again,
+say by opening a tab file from the file manager, hands the file to the window
+already open, which comes to the front. On a Wayland desktop Tabby runs
+through XWayland, where it can restore its place and file drops work; *Native
+Wayland* in Settings (or `TABBY_WAYLAND=1`) asks for Wayland itself, from the next start.
 
 Click a beat and string to put the cursor there (Shift-click selects bars;
 Ctrl-click picks out notes, as does dragging a box round them, for Delete,
@@ -180,7 +192,7 @@ Settings are kept in `~/.config/tabby/settings.json` (on Windows
 beside `tabby.exe` in the portable zip; `TABBY_HOME` overrides both).
 
 The command line opens or imports a file: `tabby song.gp5`,
-`tabby --fullscreen`, `tabby --help`.
+`tabby --fullscreen` (or `--windowed`), `tabby --version`, `tabby --help`.
 
 ## Downloads
 
