@@ -117,7 +117,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "adplug-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
 ]
@@ -312,7 +312,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "aosdk-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
  "libz-sys",
@@ -330,7 +330,7 @@ dependencies = [
 [[package]]
 name = "archive-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cmake",
 ]
@@ -1096,7 +1096,7 @@ dependencies = [
 [[package]]
 name = "chippy-core"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "adplug-sys",
  "aes",
@@ -1140,7 +1140,7 @@ dependencies = [
 [[package]]
 name = "chippy-tab"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "anyhow",
  "chippy-core",
@@ -2467,7 +2467,7 @@ dependencies = [
 [[package]]
 name = "gme-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
  "cmake",
@@ -2487,7 +2487,7 @@ dependencies = [
 [[package]]
 name = "gsf-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
 ]
@@ -3268,7 +3268,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lazyusf-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
  "libz-sys",
@@ -5140,7 +5140,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "sidplayfp-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
 ]
@@ -5440,7 +5440,7 @@ dependencies = [
 [[package]]
 name = "speex-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
 ]
@@ -6165,7 +6165,7 @@ dependencies = [
 [[package]]
 name = "twosf-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
  "libz-sys",
@@ -7516,7 +7516,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "wsr-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
 ]
@@ -7624,7 +7624,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 [[package]]
 name = "xmp-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
  "cmake",
@@ -7656,7 +7656,7 @@ dependencies = [
 [[package]]
 name = "ymfm-sys"
 version = "0.1.0"
-source = "git+https://github.com/singularity098/Chippy?branch=main#ff43d1b89b17f82d7f60ed133cadcb2a4a673371"
+source = "git+https://github.com/singularity098/Chippy?branch=main#05212a12d9f116de8fd834820655ea69e7e71be5"
 dependencies = [
  "cc",
 ]
