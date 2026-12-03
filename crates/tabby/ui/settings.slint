@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView } from "scrollview.slint";
 // The settings panel, sliding in from the right as Chippy's does.
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -105,6 +105,14 @@ export component SettingsPanel inherits Rectangle {
                             tip: d.home ? "The browser starts here" : "Start the browser here";
                             clicked => { Prefs.set-home-dir(i); }
                         }
+                        if d.remote: Icon {
+                            y: (parent.height - self.height) / 2;
+                            width: 17px;
+                            height: 17px;
+                            line: Icons.network-line;
+                            weight: 1.8;
+                            tint: Theme.text-dim;
+                        }
                         VerticalLayout {
                             horizontal-stretch: 1;
                             alignment: center;
@@ -129,7 +137,7 @@ export component SettingsPanel inherits Rectangle {
                         font-size: Theme.font-small;
                     }
                     TextField {
-                        placeholder: "Add a folder: /path/to/tabs";
+                        placeholder: "Add a folder: /path/to/tabs or smb://server/share";
                         clearable: false;
                         accepted(t) => { Prefs.add-lib-dir(t); self.text = ""; }
                     }

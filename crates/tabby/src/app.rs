@@ -867,7 +867,14 @@ impl App {
         on!(app, pr, on_add_lib_dir, |a, t: SharedString| {
             let t = t.trim();
             let p = files::untilde(t);
-            if p.is_dir() {
+            if files::is_remote(&p) {
+                // A network share: mounted to check it.
+                match files::local(&p) {
+                    Ok(l) if l.is_dir() => a.add_lib_dir(p),
+                    Ok(_) => a.toast(&format!("{t} isn't a folder"), true),
+                    Err(e) => a.toast(&format!("{e:#}"), true),
+                }
+            } else if p.is_dir() {
                 a.add_lib_dir(p);
             } else if !t.is_empty() {
                 a.toast(&format!("{t} isn't a folder"), true);
@@ -1395,10 +1402,33 @@ impl App {
 
     /// Shows a folder in the file browser (none: the first added, or home).
     fn browser_go(&mut self, dir: Option<PathBuf>) {
+        // A network share (an smb:// URL, or a path in a mount that moved)
+        // is mounted first.
+        let mounted = |d: PathBuf| -> anyhow::Result<PathBuf> {
+            if files::is_remote(&d) && !d.exists() {
+                files::local(&d)
+            } else {
+                Ok(d)
+            }
+        };
+        let dir = match dir.map(mounted).transpose() {
+            Ok(d) => d,
+            Err(e) => {
+                self.toast(&format!("{e:#}"), true);
+                return;
+            }
+        };
         // A folder, or an archive (or a folder in one), gone into.
-        let dir = dir
-            .filter(|d| files::is_folder(d))
-            .or_else(|| self.home_dir());
+        let dir = match dir.filter(|d| files::is_folder(d)) {
+            Some(d) => Some(d),
+            None => match self.home_dir().map(mounted).transpose() {
+                Ok(d) => d,
+                Err(e) => {
+                    self.toast(&format!("{e:#}"), true);
+                    files::home()
+                }
+            },
+        };
         let Some(dir) = dir else { return };
         let ui = self.ui();
         let b = ui.global::<Browser>();
@@ -1498,6 +1528,13 @@ impl App {
         let ui = self.ui();
         let b = ui.global::<Browser>();
         let cur = self.browser_dir.clone().unwrap_or_default();
+        // Shares compare by URL: their local folder may move.
+        let key = |p: &Path| {
+            files::share_url(p)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| p.to_path_buf())
+        };
+        let cur_key = key(&cur);
         let dirs: Vec<LibDir> = self
             .s
             .settings
@@ -1509,7 +1546,8 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| d.to_string_lossy().into_owned())),
                 path: ss(files::tilde(d)),
-                current: cur.starts_with(d),
+                current: cur_key.starts_with(key(d)),
+                remote: files::is_remote(d),
                 home: self.s.settings.browser_home.as_ref() == Some(d),
             })
             .collect();
@@ -1519,8 +1557,26 @@ impl App {
         pr.set_browser_dir(ss(files::tilde(&cur)));
         let home = files::home();
         let mut crumbs = Vec::new();
+        // In a network share, its smb://host/share is the top level.
+        let share = files::share_url(&cur);
+        let share_depth = share.as_deref().map(|u| {
+            u.trim_start_matches("smb://")
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .count()
+                .saturating_sub(2)
+        });
         let mut p = Some(cur.as_path());
+        let mut level = 0;
         while let Some(d) = p {
+            if share_depth == Some(level) {
+                crumbs.push(Crumb {
+                    label: ss(files::share_url(d).unwrap_or_default()),
+                    path: ss(d.to_string_lossy()),
+                });
+                break;
+            }
+            level += 1;
             let label = if Some(d) == home.as_deref() {
                 "~".to_string()
             } else {
@@ -1540,6 +1596,7 @@ impl App {
         crumbs.reverse();
         b.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
         b.set_path(ss(cur.to_string_lossy()));
+        b.set_remote(share.is_some());
         b.set_can_up(cur.parent().is_some());
     }
 
@@ -1547,14 +1604,22 @@ impl App {
     /// the first of the folders, else the user's home.
     fn home_dir(&self) -> Option<PathBuf> {
         let st = &self.s.settings;
+        let usable = |d: &PathBuf| files::is_share_url(d) || d.is_dir();
         st.browser_home
             .clone()
-            .filter(|d| d.is_dir())
-            .or_else(|| st.library.iter().find(|d| d.is_dir()).cloned())
+            .filter(usable)
+            .or_else(|| st.library.iter().find(|d| usable(d)).cloned())
             .or_else(files::home)
     }
 
     fn add_lib_dir(&mut self, dir: PathBuf) {
+        // A network share is kept as its smb:// URL (also one picked or
+        // browsed to in its mount).
+        let dir = if files::is_share_url(&dir) {
+            dir
+        } else {
+            files::share_url(&dir).map(PathBuf::from).unwrap_or(dir)
+        };
         if !self.s.settings.library.contains(&dir) {
             self.s.settings.library.push(dir.clone());
         }

@@ -3,7 +3,7 @@
 // reads. Double-clicking a tab file opens it; a MIDI file or chiptune is
 // imported. A file holding several tunes (an NSF) is gone into like a
 // folder, listing them, and a tune double-clicked is imported.
-import { ListView } from "std-widgets.slint";
+import { ListView } from "scrollview.slint";
 import { Theme } from "theme.slint";
 import { IconButton, TextField, Tip, Chip } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
@@ -159,14 +159,24 @@ export component BrowserPanel inherits Rectangle {
                     alignment: start;
                     for d[i] in Browser.dirs: Rectangle {
                         height: 30px;
-                        width: chip-text.preferred-width + 22px + (d.home ? 19px : 0);
+                        width: chip-text.preferred-width + 22px + (d.home ? 19px : 0) + (d.remote ? 19px : 0);
                         border-radius: 15px;
                         background: d.current ? Theme.paint : dt.pressed ? Theme.pressed : Theme.surface-2;
                         border-width: d.current ? 0 : 1px;
                         border-color: dt.has-hover ? Theme.border-hover : Theme.border;
+                        // A network share has its icon.
+                        if d.remote: Icon {
+                            x: 11px;
+                            y: (parent.height - self.height) / 2;
+                            width: 15px;
+                            height: 15px;
+                            line: Icons.network-line;
+                            weight: 1.8;
+                            tint: d.current ? Theme.on-paint : Theme.text;
+                        }
                         // The one the browser starts in has the house.
                         if d.home: Icon {
-                            x: 11px;
+                            x: d.remote ? 30px : 11px;
                             y: (parent.height - self.height) / 2;
                             width: 15px;
                             height: 15px;
@@ -175,7 +185,7 @@ export component BrowserPanel inherits Rectangle {
                             tint: d.current ? Theme.on-paint : Theme.text;
                         }
                         chip-text := Text {
-                            x: d.home ? 30px : 11px;
+                            x: 11px + (d.home ? 19px : 0) + (d.remote ? 19px : 0);
                             width: self.preferred-width;
                             text: d.label;
                             color: d.current ? Theme.on-paint : Theme.text;
@@ -185,7 +195,7 @@ export component BrowserPanel inherits Rectangle {
                             vertical-alignment: center;
                         }
                         dt := TouchArea { clicked => { Browser.go-dir(i); keys.focus(); } }
-                        Tip { text: d.path + " (the folders are set in Settings)"; hover: dt.has-hover; pressed: dt.pressed; }
+                        Tip { text: (d.remote ? "Network share: " : "") + d.path + " (the folders are set in Settings)"; hover: dt.has-hover; pressed: dt.pressed; }
                     }
                 }
             }
@@ -198,9 +208,18 @@ export component BrowserPanel inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.border-strong;
                 clip: true;
+                if Browser.remote: Icon {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: 15px;
+                    height: 15px;
+                    line: Icons.network-line;
+                    weight: 1.8;
+                    tint: Theme.text-dim;
+                }
                 Flickable {
-                    x: 6px;
-                    width: parent.width - 12px;
+                    x: Browser.remote ? 27px : 6px;
+                    width: parent.width - self.x - 6px;
                     viewport-width: max(self.width, crumb-row.preferred-width);
                     viewport-x: min(0, self.width - crumb-row.preferred-width);
                     interactive: true;

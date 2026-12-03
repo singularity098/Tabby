@@ -301,6 +301,8 @@ export global Browser {
     in property <[FileItem]> items;
     in property <[Crumb]> crumbs;
     in property <string> path;
+    // The folder shown is on a network share (shown with its icon).
+    in property <bool> remote;
     in property <bool> can-up;
     in property <string> status;
     in-out property <int> selected: -1;

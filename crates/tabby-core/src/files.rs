@@ -32,9 +32,60 @@ pub fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `path` for showing, with the home folder written `~`, as a shell does.
+/// `path` for showing, with the home folder written `~`, as a shell does
+/// (and a path in a network share as its smb:// URL).
 pub fn tilde(path: &Path) -> String {
+    if let Some(u) = share_url(path) {
+        return u;
+    }
     tilde_from(path, home().as_deref())
+}
+
+// ------------------------------------------------------ network shares
+
+/// The smb:// URL of a path: itself if written as one, or the URL of a
+/// path in a share that kio-fuse or GVfs mounted (see Chippy's
+/// `chippy_core::smb`, which does the mounting).
+pub fn share_url(p: &Path) -> Option<String> {
+    #[cfg(feature = "import")]
+    {
+        chippy_core::smb::url_of(p)
+    }
+    #[cfg(not(feature = "import"))]
+    {
+        let _ = p;
+        None
+    }
+}
+
+/// Whether a path is written as an smb:// URL.
+pub fn is_share_url(p: &Path) -> bool {
+    p.to_str().is_some_and(|s| {
+        s.split_once(':')
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("smb"))
+    })
+}
+
+/// Whether a path is on a network share.
+pub fn is_remote(p: &Path) -> bool {
+    is_share_url(p) || share_url(p).is_some()
+}
+
+/// Where to read a path: an smb:// URL's share mounted (as the desktop's
+/// file manager would, with the logins it saved), or a path in a share
+/// whose mount has moved mounted again; any other path as it is.
+pub fn local(p: &Path) -> Result<PathBuf> {
+    #[cfg(feature = "import")]
+    {
+        chippy_core::smb::local(p)
+    }
+    #[cfg(not(feature = "import"))]
+    {
+        if is_share_url(p) {
+            anyhow::bail!("this build of Tabby can't open network shares");
+        }
+        Ok(p.to_path_buf())
+    }
 }
 
 /// `path` with `home` written `~`.
