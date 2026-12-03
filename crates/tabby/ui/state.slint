@@ -303,6 +303,16 @@ export global Browser {
     in property <string> path;
     // The folder shown is on a network share (shown with its icon).
     in property <bool> remote;
+    // Waiting on a folder to answer (a network share spinning up): a
+    // spinner turns in the path bar (and on the row or pill clicked).
+    in property <bool> waiting;
+    // The folders' pills wrap onto more lines (Rust lays them out, from
+    // the width of each pill and of the room): how many lines, and how wide
+    // the longest is (wider than the room when they scroll sideways).
+    in property <int> pill-lines: 1;
+    in property <length> pills-width;
+    callback pill-width(int, length);
+    callback pill-room(length);
     in property <bool> can-up;
     in property <string> status;
     in-out property <int> selected: -1;

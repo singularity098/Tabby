@@ -4,6 +4,7 @@ mod app;
 mod desktop;
 mod draw;
 mod icons;
+mod pills;
 mod single;
 
 slint::include_modules!();

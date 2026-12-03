@@ -19,6 +19,56 @@ use crate::{
     LibDir, MainWindow, Prefs, RowItem, Theme, TrackItem, Tracks, Transport,
 };
 
+use crate::pills::Pills;
+
+/// How long before a spinner shows on what is waited on: anything quicker
+/// needs none.
+const SPIN_AFTER: StdDuration = StdDuration::from_millis(300);
+
+/// What a spinner shows on while a network share is waited on (always in
+/// the path bar too).
+#[derive(Debug, Clone, PartialEq)]
+enum WaitOn {
+    Bar,
+    /// A folder's pill.
+    Pill(usize),
+    /// A row of the listing.
+    Row(PathBuf),
+}
+
+/// Something on a network share being waited on (see [`App::when_ready`]).
+struct Waiting {
+    gen: u64,
+    since: Instant,
+    on: WaitOn,
+    then: Box<dyn FnOnce(&mut App)>,
+    shown: bool,
+}
+
+/// Reads what is at `p` once, so it is there to read again at once: a
+/// share mounted, a folder listed, a file read through (or the archive a
+/// path inside one is in). What goes wrong is found again by the reading
+/// that follows.
+fn warm_up(p: &Path) {
+    let p = files::local(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut q = Some(p.as_path());
+    while let Some(d) = q {
+        if d.is_dir() {
+            if let Ok(r) = std::fs::read_dir(d) {
+                let _ = r.count();
+            }
+            return;
+        }
+        if d.is_file() {
+            if let Ok(mut f) = std::fs::File::open(d) {
+                let _ = std::io::copy(&mut f, &mut std::io::sink());
+            }
+            return;
+        }
+        q = d.parent();
+    }
+}
+
 fn ss(s: impl AsRef<str>) -> SharedString {
     SharedString::from(s.as_ref())
 }
@@ -117,6 +167,15 @@ pub struct App {
     search_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
     search_tx: std::sync::mpsc::Sender<(u64, Option<Vec<files::Entry>>)>,
     search_rx: std::sync::mpsc::Receiver<(u64, Option<Vec<files::Entry>>)>,
+    /// The folders' pills (laid out apart from the App).
+    pills: Rc<RefCell<Pills>>,
+    /// A network share waited on: what to do once it has answered.
+    waiting: Option<Waiting>,
+    wait_gen: u64,
+    wait_tx: std::sync::mpsc::Sender<u64>,
+    wait_rx: std::sync::mpsc::Receiver<u64>,
+    /// The file importing in the background (its row shows a spinner).
+    importing: Option<PathBuf>,
 }
 
 /// The window's size last time, if it's a size to open at.
@@ -139,6 +198,7 @@ impl App {
     ) -> anyhow::Result<Rc<RefCell<App>>> {
         let fullscreen = opts.fullscreen.unwrap_or(settings.fullscreen);
         let (search_tx, search_rx) = std::sync::mpsc::channel();
+        let (wait_tx, wait_rx) = std::sync::mpsc::channel();
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
             s: Session::new(settings),
@@ -166,6 +226,12 @@ impl App {
             search_gen: Default::default(),
             search_tx,
             search_rx,
+            pills: Pills::new(ui),
+            waiting: None,
+            wait_gen: 0,
+            wait_tx,
+            wait_rx,
+            importing: None,
         }));
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
         Self::wire(&app, ui);
@@ -840,23 +906,28 @@ impl App {
                 .and_then(|d| d.parent())
                 .map(Path::to_path_buf)
             {
-                a.browser_go(Some(p));
+                a.browser_go_when_ready(p, WaitOn::Bar);
             }
         });
         on!(app, b, on_refresh, |a| {
-            let d = a.browser_dir.clone();
-            a.browser_go(d);
+            if let Some(d) = a.browser_dir.clone() {
+                a.browser_go_when_ready(d, WaitOn::Bar);
+            }
         });
-        on!(app, b, on_go, |a, p: SharedString| a
-            .browser_go(Some(PathBuf::from(p.as_str()))));
+        on!(app, b, on_go, |a, p: SharedString| a.browser_go_when_ready(
+            files::untilde(p.as_str()),
+            WaitOn::Bar
+        ));
         on!(app, b, on_go_dir, |a, i: i32| {
             if let Some(d) = a.s.settings.library.get(i as usize).cloned() {
-                a.browser_go(Some(d));
+                a.browser_go_when_ready(d, WaitOn::Pill(i as usize));
             }
         });
         on!(app, b, on_home, |a| {
-            let d = a.home_dir();
-            a.browser_go(d);
+            match a.home_dir() {
+                Some(d) => a.browser_go_when_ready(d, WaitOn::Bar),
+                None => a.browser_go(None),
+            }
         });
         on!(app, b, on_set_search, |a, t: SharedString| a.set_search(&t));
         on!(app, b, on_run_search, |a| {
@@ -1058,7 +1129,14 @@ impl App {
         ui.global::<Tracks>()
             .set_panel_open(self.s.settings.side_open);
         self.apply_zoom();
-        let dir = self.s.settings.browser_dir.clone();
+        // Not back in a network share: starting Tabby shouldn't spin up its
+        // disks (home instead, unless home is one).
+        let dir = self
+            .s
+            .settings
+            .browser_dir
+            .clone()
+            .filter(|d| !files::is_remote(d));
         self.browser_go(dir);
     }
 
@@ -1237,6 +1315,8 @@ impl App {
             return;
         }
         self.busy = true;
+        self.importing = Some(p.clone());
+        self.filter_browser();
         self.toast(
             &format!(
                 "Importing {}…",
@@ -1256,6 +1336,7 @@ impl App {
                     return;
                 };
                 a.busy = false;
+                a.importing = None;
                 match result {
                     Ok((doc, original)) => {
                         // Unchanged, it's not worth asking to save.
@@ -1499,6 +1580,8 @@ impl App {
                     } else {
                         SharedString::new()
                     },
+                    waiting: self.waiting_row() == Some(e.path.as_path())
+                        || (e.tune.is_none() && self.importing.as_ref() == Some(&e.path)),
                 }
             })
             .collect();
@@ -1549,9 +1632,19 @@ impl App {
                 current: cur_key.starts_with(key(d)),
                 remote: files::is_remote(d),
                 home: self.s.settings.browser_home.as_ref() == Some(d),
+                waiting: false,
+                x: 0.0,
+                line: 0,
             })
             .collect();
-        b.set_dirs(ModelRc::new(VecModel::from(dirs.clone())));
+        {
+            let pill = self.waiting_pill();
+            let mut shown = dirs.clone();
+            for (i, d) in shown.iter_mut().enumerate() {
+                d.waiting = pill == Some(i);
+            }
+            self.pills.borrow_mut().set(shown);
+        }
         let pr = ui.global::<Prefs>();
         pr.set_lib_dirs(ModelRc::new(VecModel::from(dirs)));
         pr.set_browser_dir(ss(files::tilde(&cur)));
@@ -1625,6 +1718,107 @@ impl App {
         }
         self.s.settings.save();
         self.browser_go(Some(dir));
+    }
+
+    // ------------------------------------------- network shares waited on
+
+    /// Shows a folder once it is ready (see [`App::when_ready`]).
+    fn browser_go_when_ready(&mut self, dir: PathBuf, on: WaitOn) {
+        let d = dir.clone();
+        self.when_ready(&dir, on, move |a| a.browser_go(Some(d)));
+    }
+
+    /// Does `then` once `path` is ready to read: at once, unless it is on a
+    /// network share, which may take seconds to answer (its disks spinning
+    /// up). Then it is read once in the background, with a spinner on what
+    /// was clicked (and in the path bar), and `then` runs when it is done,
+    /// reading it again quickly. Anything else asked of the browser
+    /// meanwhile drops the wait.
+    fn when_ready(&mut self, path: &Path, on: WaitOn, then: impl FnOnce(&mut App) + 'static) {
+        self.end_wait();
+        if !files::is_remote(path) {
+            then(self);
+            return;
+        }
+        self.wait_gen += 1;
+        let gen = self.wait_gen;
+        self.waiting = Some(Waiting {
+            gen,
+            since: Instant::now(),
+            on,
+            then: Box::new(then),
+            shown: false,
+        });
+        let (tx, p) = (self.wait_tx.clone(), path.to_path_buf());
+        std::thread::Builder::new()
+            .name("share".into())
+            .spawn(move || {
+                warm_up(&p);
+                let _ = tx.send(gen);
+            })
+            .ok();
+    }
+
+    /// Stops waiting (the share's answer, when it comes, is dropped).
+    fn end_wait(&mut self) {
+        if let Some(w) = self.waiting.take() {
+            if w.shown {
+                self.show_wait();
+            }
+        }
+    }
+
+    /// The spinners as `waiting` has them.
+    fn show_wait(&mut self) {
+        let shown = self.waiting.as_ref().is_some_and(|w| w.shown);
+        self.ui().global::<Browser>().set_waiting(shown);
+        let pill = self.waiting_pill();
+        self.pills.borrow_mut().set_waiting(pill);
+        self.filter_browser();
+    }
+
+    fn waiting_row(&self) -> Option<&Path> {
+        match &self.waiting {
+            Some(Waiting {
+                on: WaitOn::Row(p),
+                shown: true,
+                ..
+            }) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn waiting_pill(&self) -> Option<usize> {
+        match &self.waiting {
+            Some(Waiting {
+                on: WaitOn::Pill(i),
+                shown: true,
+                ..
+            }) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// On each tick: the spinner once waiting takes a while, and what was
+    /// waited for done once the share answers.
+    fn wait_tick(&mut self) {
+        while let Ok(gen) = self.wait_rx.try_recv() {
+            if self.waiting.as_ref().map(|w| w.gen) != Some(gen) {
+                continue;
+            }
+            let w = self.waiting.take().unwrap();
+            if w.shown {
+                self.show_wait();
+            }
+            (w.then)(self);
+            self.sync();
+        }
+        if let Some(w) = self.waiting.as_mut() {
+            if !w.shown && w.since.elapsed() >= SPIN_AFTER {
+                w.shown = true;
+                self.show_wait();
+            }
+        }
     }
 
     // ------------------------------------------------------------ search
@@ -1739,7 +1933,19 @@ impl App {
             return;
         };
         if e.dir {
-            self.browser_go(Some(e.path));
+            let p = e.path.clone();
+            self.when_ready(&e.path, WaitOn::Row(e.path.clone()), move |a| {
+                a.browser_go(Some(p))
+            });
+        } else if files::is_remote(&e.path) && e.tune.is_none() {
+            // A file on a share: read through in the background first.
+            let p = e.path.clone();
+            self.when_ready(&e.path, WaitOn::Row(e.path.clone()), move |a| {
+                if a.shown.iter().any(|&k| a.entries[k].path == p) {
+                    a.open_path(&p);
+                    a.filter_browser();
+                }
+            });
         } else if let Some(sub) = e.tune {
             // One of a file's tunes: imported, unless it is the one open
             // (unchanged). Unchanged, the song open isn't asked about.
@@ -2516,6 +2722,7 @@ impl App {
     /// browser's search.
     fn tick(&mut self) {
         self.take_search_results();
+        self.wait_tick();
         let dropped: Vec<PathBuf> = DROPPED.with(|d| d.borrow_mut().drain(..).collect());
         // (Several at once: the first; one song is open at a time.)
         if let Some(p) = dropped.first() {

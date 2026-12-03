@@ -221,7 +221,8 @@ impl Session {
 
     /// The song to reopen at start-up: the one open last time, if Tabby
     /// is to reopen it and its file is still there (on disk, or inside an
-    /// archive, where a game's tunes are often kept).
+    /// archive, where a game's tunes are often kept). Not one on a network
+    /// share: starting Tabby shouldn't spin up its disks.
     pub fn song_to_reopen(&self) -> Option<LastSong> {
         if !self.settings.reopen_last {
             return None;
@@ -229,7 +230,7 @@ impl Session {
         self.settings
             .last_song
             .clone()
-            .filter(|l| files::exists(&l.path))
+            .filter(|l| !files::is_remote(&l.path) && files::exists(&l.path))
     }
 
     /// Opens (or imports again) the song open last time, the cursor back on
@@ -709,6 +710,11 @@ mod tests {
         assert!(t.song_to_reopen().is_none());
         t.settings.reopen_last = true;
         std::fs::remove_file(&p).unwrap();
+        assert!(t.song_to_reopen().is_none());
+        // Nor one on a network share.
+        if let Some(l) = t.settings.last_song.as_mut() {
+            l.path = PathBuf::from("smb://nas/music/song.gp5");
+        }
         assert!(t.song_to_reopen().is_none());
     }
 }

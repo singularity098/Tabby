@@ -6,7 +6,7 @@
 import { ListView } from "scrollview.slint";
 import { Theme } from "theme.slint";
 import { IconButton, TextField, Tip, Chip } from "widgets.slint";
-import { Icon, Icons } from "icons.slint";
+import { Icon, Icons, Spinner } from "icons.slint";
 import { Browser } from "state.slint";
 import { FileItem } from "types.slint";
 
@@ -30,7 +30,13 @@ component FileRow inherits Rectangle {
         padding-left: 10px;
         padding-right: 8px;
         spacing: 10px;
-        Icon {
+        if root.item.waiting: Spinner {
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            tint: root.item.kind == 0 || root.item.kind == 3 ? Theme.paint-a : root.item.kind == 1 ? Theme.paint-b : Theme.paint-c;
+        }
+        if !root.item.waiting: Icon {
             y: (parent.height - self.height) / 2;
             width: 18px;
             height: 18px;
@@ -149,34 +155,58 @@ export component BrowserPanel inherits Rectangle {
                 IconButton { size: 32px; icon-size: 16px; icon: Icons.chevron-left; tip: "Hide the file browser"; clicked => { root.close(); } }
             }
 
-            // The folders added, one tap apart (right-click to take one out).
-            if Browser.dirs.length > 0: Flickable {
-                height: 30px;
-                viewport-width: max(self.width, dir-row.preferred-width);
-                interactive: true;
-                dir-row := HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
+            // The folders added, one tap apart: local folders, then network
+            // shares on a line of their own. They wrap onto a few lines; any
+            // more scroll sideways (with the mouse wheel over them too).
+            if Browser.dirs.length > 0: TouchArea {
+                height: max(1, Browser.pill-lines) * 36px - 6px;
+                init => { Browser.pill-room(self.width); }
+                changed width => { Browser.pill-room(self.width); }
+                scroll-event(e) => {
+                    let d = e.delta-y != 0 ? e.delta-y : e.delta-x;
+                    if pills.viewport-width > pills.width && d != 0 {
+                        pills.viewport-x = max(pills.width - pills.viewport-width, min(0, pills.viewport-x + d));
+                        return accept;
+                    }
+                    reject
+                }
+                pills := Flickable {
+                    viewport-width: max(self.width, Browser.pills-width);
+                    viewport-height: self.height;
+                    interactive: true;
                     for d[i] in Browser.dirs: Rectangle {
+                        x: d.x;
+                        y: d.line * 36px;
                         height: 30px;
-                        width: chip-text.preferred-width + 22px + (d.home ? 19px : 0) + (d.remote ? 19px : 0);
+                        // Every pill has an icon: the share's, the house
+                        // (where the browser starts), or a folder.
+                        width: chip-text.preferred-width + 41px + (d.home && d.remote ? 19px : 0);
+                        init => { Browser.pill-width(i, self.width); }
+                        changed width => { Browser.pill-width(i, self.width); }
                         border-radius: 15px;
                         background: d.current ? Theme.paint : dt.pressed ? Theme.pressed : Theme.surface-2;
                         border-width: d.current ? 0 : 1px;
                         border-color: dt.has-hover ? Theme.border-hover : Theme.border;
-                        // A network share has its icon.
-                        if d.remote: Icon {
+                        // Its icon (a spinner while it is waited on).
+                        if !d.waiting: Icon {
                             x: 11px;
                             y: (parent.height - self.height) / 2;
                             width: 15px;
                             height: 15px;
-                            line: Icons.network-line;
+                            line: d.remote ? Icons.network-line : d.home ? Icons.home-line : Icons.folder-line;
                             weight: 1.8;
                             tint: d.current ? Theme.on-paint : Theme.text;
                         }
-                        // The one the browser starts in has the house.
-                        if d.home: Icon {
-                            x: d.remote ? 30px : 11px;
+                        if d.waiting: Spinner {
+                            x: 11px;
+                            y: (parent.height - self.height) / 2;
+                            width: 15px;
+                            height: 15px;
+                            tint: d.current ? Theme.on-paint : Theme.text;
+                        }
+                        // A share the browser starts in has the house too.
+                        if d.home && d.remote: Icon {
+                            x: 30px;
                             y: (parent.height - self.height) / 2;
                             width: 15px;
                             height: 15px;
@@ -185,7 +215,7 @@ export component BrowserPanel inherits Rectangle {
                             tint: d.current ? Theme.on-paint : Theme.text;
                         }
                         chip-text := Text {
-                            x: 11px + (d.home ? 19px : 0) + (d.remote ? 19px : 0);
+                            x: 30px + (d.home && d.remote ? 19px : 0);
                             width: self.preferred-width;
                             text: d.label;
                             color: d.current ? Theme.on-paint : Theme.text;
@@ -208,7 +238,7 @@ export component BrowserPanel inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.border-strong;
                 clip: true;
-                if Browser.remote: Icon {
+                if Browser.remote && !Browser.waiting: Icon {
                     x: 8px;
                     y: (parent.height - self.height) / 2;
                     width: 15px;
@@ -217,8 +247,15 @@ export component BrowserPanel inherits Rectangle {
                     weight: 1.8;
                     tint: Theme.text-dim;
                 }
+                if Browser.waiting: Spinner {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: 15px;
+                    height: 15px;
+                    tint: Theme.text-dim;
+                }
                 Flickable {
-                    x: Browser.remote ? 27px : 6px;
+                    x: Browser.remote || Browser.waiting ? 27px : 6px;
                     width: parent.width - self.x - 6px;
                     viewport-width: max(self.width, crumb-row.preferred-width);
                     viewport-x: min(0, self.width - crumb-row.preferred-width);

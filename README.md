@@ -98,7 +98,10 @@ clearing, deleting, copying, cutting and pasting bars: choices that exclude
 each other are lists, and the bar scrolls sideways with the wheel), the
 **file browser** down the left (add folders with **+**, network shares too,
 typed as `smb://server/share` and opened as Chippy opens them, with the
-file manager's saved logins; click a tab
+file manager's saved logins: they get a line of their own below the local
+folders, a spinner turns while one is slow to answer, and Tabby starts
+without waking them, at home rather than in a share and without
+reopening a song from one; click a tab
 file to open it (tap it, on a touch screen; double-click it, with *Open
 with a single click* off in Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
