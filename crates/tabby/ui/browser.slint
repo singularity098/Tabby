@@ -178,9 +178,11 @@ export component BrowserPanel inherits Rectangle {
                         x: d.x;
                         y: d.line * 36px;
                         height: 30px;
-                        // Every pill has an icon: the share's, the house
-                        // (where the browser starts), or a folder.
-                        width: chip-text.preferred-width + 41px + (d.home && d.remote ? 19px : 0);
+                        // A share's pill has its icon, the browser's home
+                        // the house; a plain folder's pill has none (but a
+                        // spinner while it is waited on).
+                        property <bool> has-icon: d.remote || d.home || d.waiting;
+                        width: chip-text.preferred-width + (self.has-icon ? 41px : 22px) + (d.home && d.remote ? 19px : 0);
                         init => { Browser.pill-width(i, self.width); }
                         changed width => { Browser.pill-width(i, self.width); }
                         border-radius: 15px;
@@ -188,12 +190,12 @@ export component BrowserPanel inherits Rectangle {
                         border-width: d.current ? 0 : 1px;
                         border-color: dt.has-hover ? Theme.border-hover : Theme.border;
                         // Its icon (a spinner while it is waited on).
-                        if !d.waiting: Icon {
+                        if !d.waiting && (d.remote || d.home): Icon {
                             x: 11px;
                             y: (parent.height - self.height) / 2;
                             width: 15px;
                             height: 15px;
-                            line: d.remote ? Icons.network-line : d.home ? Icons.home-line : Icons.folder-line;
+                            line: d.remote ? Icons.network-line : Icons.home-line;
                             weight: 1.8;
                             tint: d.current ? Theme.on-paint : Theme.text;
                         }
@@ -215,7 +217,7 @@ export component BrowserPanel inherits Rectangle {
                             tint: d.current ? Theme.on-paint : Theme.text;
                         }
                         chip-text := Text {
-                            x: 30px + (d.home && d.remote ? 19px : 0);
+                            x: (parent.has-icon ? 30px : 11px) + (d.home && d.remote ? 19px : 0);
                             width: self.preferred-width;
                             text: d.label;
                             color: d.current ? Theme.on-paint : Theme.text;
