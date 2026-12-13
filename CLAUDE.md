@@ -24,7 +24,8 @@ Notes for Claude working on Tabby. See `README.md` for what the project is.
 - Known, intended differences: desktop-only window things (window size/place, window zoom,
   fullscreen, single instance, native Wayland, keyboard shortcuts) and the command line;
   Android-only system things (All files access, copying a SoundFont into the app). Network
-  (`smb://`) shares are desktop-only for now, but that is a gap, not a decision.
+  (`smb://`) shares are desktop-only (the owner's decision, 2026-12-13: not worth an SMB
+  client on Android).
 
 ## Keeping Tabby and Chippy in step
 
