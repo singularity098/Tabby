@@ -46,6 +46,10 @@ pub struct Part {
     /// Changes of program later on (ms, program), in time order: a channel
     /// that switches samples switches instrument.
     pub programs: Vec<(f64, u8)>,
+    /// Where it sounds between the speakers, as it changes: (ms, MIDI pan,
+    /// 0 left, 64 the middle, 127 right), in time order. Empty: the middle
+    /// all through.
+    pub pans: Vec<(f64, u8)>,
     pub notes: Vec<Note>,
     /// Read from a tab file: the open strings of the instrument the part
     /// is written for, lowest first, as MIDI keys with the capo counted
@@ -117,6 +121,15 @@ impl Part {
             self.written.clear();
             self.notes.retain(keep);
         }
+    }
+
+    /// Its pan at `ms` (64, the middle, before the first).
+    pub fn pan_at(&self, ms: f64) -> u8 {
+        self.pans
+            .iter()
+            .take_while(|(t, _)| *t <= ms)
+            .last()
+            .map_or(64, |&(_, p)| p)
     }
 
     /// The program sounding at `ms`.

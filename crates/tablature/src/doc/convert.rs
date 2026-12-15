@@ -129,6 +129,10 @@ pub fn from_parts(title: &str, parts: &[Part], meter: &Meter) -> Document {
             t
         };
         t.program = p.program;
+        // A track has one pan: the part's as its first note starts.
+        if let Some(n) = p.notes.first() {
+            t.pan = p.pan_at(n.start_ms);
+        }
         for events in &st.bars {
             let mut voice = Vec::new();
             for e in events {
@@ -189,12 +193,14 @@ mod tests {
             velocity: 100,
             legato: false,
         };
+        let mut lead = Part::new(
+            "Lead",
+            29,
+            vec![n(0.0, 64), n(500.0, 67), n(1000.0, 69), n(2000.0, 71)],
+        );
+        lead.pans = vec![(0.0, 30), (1000.0, 90)];
         let parts = vec![
-            Part::new(
-                "Lead",
-                29,
-                vec![n(0.0, 64), n(500.0, 67), n(1000.0, 69), n(2000.0, 71)],
-            ),
+            lead,
             Part::drums("Drums", vec![n(0.0, 36), n(0.0, 42), n(1000.0, 38)]),
         ];
         let d = from_parts("Song", &parts, &meter);
@@ -206,5 +212,9 @@ mod tests {
         assert_eq!(d.tracks[0].key_of(&v[0].notes[0]), 64);
         assert!(d.tracks[1].drums);
         assert_eq!(d.tracks[1].bars[0].voices[0][0].notes.len(), 2);
+        // Panned as the part starts; the drums in the middle.
+        assert_eq!((d.tracks[0].pan, d.tracks[1].pan), (30, 64));
+        assert_eq!(parts[0].pan_at(-1.0), 64);
+        assert_eq!(parts[0].pan_at(1500.0), 90);
     }
 }
