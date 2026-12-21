@@ -519,12 +519,6 @@ private fun SettingsPanel(model: Model, host: Host, onClose: () -> Unit) {
                 ToolButton("Letter", active = p.paper == 1, modifier = Modifier.weight(1f)) { model.act("paper", 1) }
             }
             LibraryFolders(model, host)
-            Text(
-                "Tabby",
-                style = androidx.compose.ui.text.TextStyle(brush = look.paintHorizontal, fontSize = 22.sp),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
             var about by remember { mutableStateOf(false) }
             ToolButton("About Tabby", modifier = Modifier.align(Alignment.CenterHorizontally)) { about = true }
             if (about) AboutDialog { about = false }

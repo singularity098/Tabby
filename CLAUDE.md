@@ -46,7 +46,7 @@ without being asked:
 
 ## Lunar Magma, About and the licence
 
-- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). The About dialog shows its logo: on the desktop from the settings (`about.slint`), on Android from the end of Settings.
+- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). The About dialog shows its logo: on the desktop from the settings (`about.slint`), on Android from the end of Settings. Everything about the app (version, credits, paths, disclaimers) is in the dialog: Settings has only the button, no About section around it (owner, 2026-12-21).
 - The logo is three white layers in `assets/lunar-magma/` (moon, lunar, magma) that `LunarMagmaLogo` colours with the theme's paint; the README uses `lunar-magma-{dark,light}.svg` beside them.
 - On Android it's drawn as paths in the theme's colours (`ui/LunarMagma.kt`).
 - Our own code is MIT (`LICENSE`), but the built app as a whole is under the GPL 3 (`licenses/GPL-3.0.txt`, which every package ships) because of the chiptune players it takes from Chippy. Keep saying so in the README and the About dialog, and don't promise MIT for the binaries.

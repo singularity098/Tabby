@@ -390,6 +390,10 @@ fn play_track(
     let mut last: Vec<Option<usize>> = vec![None; n_strings];
     // What the note before asked of the next on its string.
     let mut legato_next = vec![false; n_strings];
+    // When that note's beat ends as written, and the (played bar, voice) it
+    // was last held in; none once its voice rests.
+    let mut written_end = vec![0.0f64; n_strings];
+    let mut held: Vec<Option<(usize, usize)>> = vec![None; n_strings];
     for (k, &m) in order.iter().enumerate() {
         let Some(bar) = track.bars.get(m) else {
             continue;
@@ -422,6 +426,11 @@ fn play_track(
                     start_ms,
                     end_ms,
                 });
+                if beat.notes.is_empty() {
+                    for h in held.iter_mut().filter(|h| h.is_some_and(|h| h.1 == vi)) {
+                        *h = None;
+                    }
+                }
                 let span = (end_ms - start_ms).max(1.0);
                 let ms_per_tick = span / (end - at).max(1) as f64;
                 let mut sorted: Vec<&Note> = beat.notes.iter().collect();
@@ -438,7 +447,12 @@ fn play_track(
                 for (order_in_chord, n) in sorted.into_iter().enumerate() {
                     let s = (n.string as usize).min(n_strings - 1);
                     if n.tie {
-                        if let Some(i) = last[s] {
+                        // Not one that ended bars ago: it would sound all
+                        // the way here.
+                        let near = held[s].is_some_and(|(bar, _)| k <= bar + 1);
+                        if let (Some(i), true) = (last[s], near) {
+                            held[s] = Some((k, vi));
+                            written_end[s] = end_ms;
                             let prev = &mut perf.notes[i];
                             prev.end_ms = prev.end_ms.max(end_ms);
                             if let Some(b) = &n.fx.bend {
@@ -447,6 +461,14 @@ fn play_track(
                             continue;
                         }
                     }
+                    // A hammer-on or slide reaches only the note right after
+                    // it: one to nothing, and the string played again bars
+                    // later, held the note until then.
+                    if start_ms > written_end[s] + 1.0 {
+                        legato_next[s] = false;
+                    }
+                    held[s] = Some((k, vi));
+                    written_end[s] = end_ms;
                     let mut key = track.key_of(n);
                     if n.fx.harmonic != Harmonic::None && !track.drums {
                         key = harmonic_key(n.fx.harmonic, n.fret, key);
@@ -624,9 +646,7 @@ fn play_track(
     }
     // Slides that never reached a note.
     for n in perf.notes.iter_mut().filter(|n| n.track == ti) {
-        if n.bends.last().is_some_and(|b| b.1 == f64::MAX) {
-            n.bends.pop();
-        }
+        n.bends.retain(|b| b.1 != f64::MAX);
     }
 }
 
@@ -774,6 +794,40 @@ mod tests {
             notes,
             ..Default::default()
         }
+    }
+
+    /// A slide to nothing, a rest, and the string played again (or tied)
+    /// later: the first note ends where it is written to.
+    #[test]
+    fn a_slide_or_tie_does_not_reach_over_a_rest() {
+        let mut slide = Note::new(5, 9);
+        slide.fx.slide = Slide::Shift;
+        let play = |next: Note, between: Beat| {
+            let d = doc_with(vec![
+                beat(4, vec![slide.clone()]),
+                between,
+                beat(4, vec![next]),
+            ]);
+            perform(&d).notes
+        };
+        let rest = Beat::rest(Duration::new(4));
+        let other = beat(4, vec![Note::new(4, 5)]);
+        let mut tied = Note::new(5, 9);
+        tied.tie = true;
+        let first = play(Note::new(5, 2), rest.clone());
+        let after = play(Note::new(5, 2), other);
+        let tie = play(tied, rest);
+        for notes in [&first, &after, &tie] {
+            let n = &notes[0];
+            assert!((n.end_ms - n.start_ms - 500.0).abs() < 1.0, "{n:?}");
+            assert!(n.bends.is_empty(), "{n:?}");
+            assert!(!notes.last().unwrap().legato);
+        }
+        // Right after it, the slide still glides there.
+        let d = doc_with(vec![beat(4, vec![slide]), beat(4, vec![Note::new(5, 2)])]);
+        let notes = perform(&d).notes;
+        assert_eq!(notes[0].bends.last().unwrap().1, -7.0);
+        assert!(notes[1].legato);
     }
 
     #[test]
