@@ -293,5 +293,17 @@ fingers them and writes them into bars).
 
 ## Licence
 
-GPL-3.0-or-later, as Chippy. The Jost font is under the SIL Open Font
+Tabby's own code is under the [MIT licence](LICENSE), the `tablature` crate
+included. The app as a whole (the packages, and what `cargo build` makes) is
+under the GPL 3 ([licenses/GPL-3.0.txt](licenses/GPL-3.0.txt)), because it
+plays chiptunes with Chippy's engine, some of whose players are under the GPL,
+and uses Slint under its GPL-3.0 option. The Jost font is under the SIL Open Font
 Licence (`assets/fonts/OFL.txt`).
+
+<p align="center">
+  <sub>Tabby is free software by</sub><br><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/lunar-magma/lunar-magma-dark.svg">
+    <img src="assets/lunar-magma/lunar-magma-light.svg" alt="Lunar Magma" width="200">
+  </picture>
+</p>

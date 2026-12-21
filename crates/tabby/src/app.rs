@@ -15,11 +15,24 @@ use tabby_core::tablature::doc::{self as tdoc, Duration, DYNAMICS};
 use tabby_core::{Editor, Effect, NoteRef, Session, GM_PROGRAMS, TUNINGS};
 
 use crate::{
-    Browser, Crumb, Edit, EffectItem, EffectRow, FileItem, Files, Fret, FretDot, FxGroupItem,
-    LibDir, MainWindow, Prefs, RowItem, Theme, TrackItem, Tracks, Transport,
+    About, Browser, Crumb, Edit, EffectItem, EffectRow, FileItem, Files, Fret, FretDot,
+    FxGroupItem, LibDir, MainWindow, Prefs, RowItem, Theme, TrackItem, Tracks, Transport,
 };
 
 use crate::pills::Pills;
+
+/// Opens a page in the browser.
+fn open_page(url: &str) {
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = r {
+        log::warn!("could not open {url}: {e}");
+    }
+}
 
 /// How long before a spinner shows on what is waited on: anything quicker
 /// needs none.
@@ -777,6 +790,10 @@ impl App {
             on_set_info,
             |a, field: SharedString, value: SharedString| a.s.editor.set_info(&field, &value)
         );
+
+        let about = ui.global::<About>();
+        about.set_version(env!("CARGO_PKG_VERSION").into());
+        about.on_open_page(|| open_page(env!("CARGO_PKG_REPOSITORY")));
 
         let pr = ui.global::<Prefs>();
         on!(app, pr, on_set_theme, |a, i: i32| {

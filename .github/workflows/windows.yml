@@ -64,7 +64,7 @@ jobs:
           name="Tabby-${version}-windows-x86_64"
           mkdir -p "dist/$name/tabby-settings"
           cp target/x86_64-pc-windows-gnu/release/tabby.exe "dist/$name/"
-          cp README.md LICENSE "dist/$name/"
+          cp README.md LICENSE licenses/GPL-3.0.txt "dist/$name/"
           cp packaging/windows/portable-settings.txt "dist/$name/tabby-settings/README.txt"
           (cd dist && zip -qr "$name.zip" "$name")
           echo "name=$name" >> "$GITHUB_OUTPUT"

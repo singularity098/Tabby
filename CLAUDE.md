@@ -43,3 +43,10 @@ without being asked:
   app building: fix it in the same piece of work.
 * If both repositories aren't in the session, add the other one (it is
   `singularity098/Chippy` on GitHub).
+
+## Lunar Magma, About and the licence
+
+- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). The About dialog shows its logo: on the desktop from the settings (`about.slint`), on Android from the end of Settings.
+- The logo is three white layers in `assets/lunar-magma/` (moon, lunar, magma) that `LunarMagmaLogo` colours with the theme's paint; the README uses `lunar-magma-{dark,light}.svg` beside them.
+- On Android it's drawn as paths in the theme's colours (`ui/LunarMagma.kt`).
+- Our own code is MIT (`LICENSE`), but the built app as a whole is under the GPL 3 (`licenses/GPL-3.0.txt`, which every package ships) because of the chiptune players it takes from Chippy. Keep saying so in the README and the About dialog, and don't promise MIT for the binaries.

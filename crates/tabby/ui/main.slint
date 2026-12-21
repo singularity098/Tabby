@@ -21,8 +21,9 @@ import { BrowserPanel } from "browser.slint";
 import { TrackBar, TransportBar } from "bars.slint";
 import { SettingsPanel } from "settings.slint";
 import { InfoDialog } from "dialogs.slint";
+import { About, AboutDialog } from "about.slint";
 
-export { Theme, IconArt, Edit, Tracks, Transport, Files, Prefs, Browser, Fret, FretDot, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir }
+export { Theme, About, IconArt, Edit, Tracks, Transport, Files, Prefs, Browser, Fret, FretDot, TrackItem, BarItem, NoteItem, MarkItem, RestItem, RowItem, EffectItem, EffectRow, PaperItem, PageTextItem, FxGroupItem, FileItem, Crumb, LibDir }
 
 component ResizeHandle inherits TouchArea {
     in property <string> direction;
@@ -346,6 +347,14 @@ export component MainWindow inherits Window {
     if Files.info-shown: InfoDialog {
         width: root.width;
         height: root.height;
+    }
+
+    if About.shown: AboutDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        closed => { root.focus-tab(); }
     }
 
     if root.framed: Rectangle {

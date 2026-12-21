@@ -76,7 +76,7 @@ BEGIN
       VALUE "FileDescription", "Tabby"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "tabby"
-      VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "LegalCopyright", "Copyright (c) 2026 singularity098 (Lunar Magma). Tabby's code: MIT; with its libraries: GPL-3.0"
       VALUE "OriginalFilename", "tabby.exe"
       VALUE "ProductName", "Tabby"
       VALUE "ProductVersion", "{version}"
