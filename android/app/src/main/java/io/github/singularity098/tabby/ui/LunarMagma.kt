@@ -20,26 +20,25 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.singularity098.tabby.R
 
 /** What Tabby is, its version, who makes it and the licence. */
 @Composable
 fun AboutDialog(onDismiss: () -> Unit) {
     val look = LocalLook.current
-    val context = LocalContext.current
     val uri = LocalUriHandler.current
-    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Popup,
         title = { Text("Tabby", color = look.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Version $version", color = look.textDim, style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.version_line), color = look.textDim, style = MaterialTheme.typography.bodyMedium)
                 Text("A guitar tablature editor.", color = look.text, style = MaterialTheme.typography.bodyMedium)
                 Text("Free software by", color = look.textDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 LunarMagmaLogo(Modifier.width(210.dp))

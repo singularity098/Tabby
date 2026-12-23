@@ -22,7 +22,7 @@ Notes for Claude working on Tabby. See `README.md` for what the project is.
   unclear whether something belongs on both, ask.
 - When finishing, say which platforms the change covers.
 - Known, intended differences: desktop-only window things (window size/place, window zoom,
-  fullscreen, single instance, native Wayland, keyboard shortcuts) and the command line;
+  fullscreen, single instance, native Wayland, keyboard shortcuts, the update check) and the command line;
   Android-only system things (All files access, copying a SoundFont into the app). Network
   (`smb://`) shares are desktop-only (the owner's decision, 2026-12-13: not worth an SMB
   client on Android).
@@ -43,6 +43,19 @@ without being asked:
   app building: fix it in the same piece of work.
 * If both repositories aren't in the session, add the other one (it is
   `singularity098/Chippy` on GitHub).
+
+## Versions, builds and updates
+
+(owner, 2026-12-23) The version is in `Cargo.toml`, the build is the `release.yml` run number (never
+rename the file: that restarts the count), the channel release, dev or local (`APP_BUILD` /
+`APP_CHANNEL`). `release.yml` starts everything: it calls `ci.yml`, `android.yml` and `windows.yml`,
+so all platforms share one number (it is Android's `versionCode` too), then publishes main to the
+rolling `dev` pre-release and a `v<version>` tag as a release (`.github/scripts/publish-release.sh`).
+`crates/tabby/src/update.rs` has the About line and the daily update check (desktop only, off by
+default in local builds; `update.json` beside the settings): it only notifies and links, never
+downloads or installs. **Android has no update check** (owner: no network permission); it shows the
+version line only. Keep Actions artifact names (Yoink follows them). Never create a version tag or
+release without asking.
 
 ## Lunar Magma, About and the licence
 

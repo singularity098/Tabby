@@ -201,6 +201,17 @@ The command line opens or imports a file: `tabby song.gp5`,
 
 ## Downloads
 
+No GitHub account needed:
+
+- [Latest release](https://github.com/singularity098/tabby/releases/latest)
+- [Development build](https://github.com/singularity098/tabby/releases/tag/dev): the newest code, less tested
+
+Once a day the desktop app looks whether there's a newer build and shows a
+notice that opens its release page; turn that off or pick development builds
+in the settings, under Updates. It never downloads or installs anything. The
+Android app has no network access, so it doesn't check: look at the pages
+above.
+
 Every push builds, on the repository's Actions tab:
 
 * `Tabby-<version>-linux-x86_64.tar.gz`: the `tabby` binary, its icon and
@@ -209,7 +220,7 @@ Every push builds, on the repository's Actions tab:
 * `Tabby-<version>-windows-x86_64.zip`: a portable `tabby.exe`;
 * `Tabby-<version>-android-arm64.apk`: Android 8 or newer, arm64.
 
-A `v*` tag attaches them to a GitHub release.
+A passing build of main replaces the `dev` pre-release, and a `v*` tag makes a release.
 
 **File types on Linux**: the tarball defines Guitar Pro (GTP, GP3, GP4,
 GP5, GPX, GP), Power Tab (PTB), TablEdit (TEF) and MusicXML (MUSICXML, MXL, and XML files holding a score) as

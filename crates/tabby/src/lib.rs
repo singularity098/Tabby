@@ -6,6 +6,7 @@ mod draw;
 mod icons;
 mod pills;
 mod single;
+mod update;
 
 slint::include_modules!();
 
