@@ -182,6 +182,9 @@ pub struct Panel {
     /// which of its tunes (-1 the file's own), to mark it in the browser.
     pub imported: String,
     pub imported_sub: i64,
+    /// The file the song is in, or was imported from ("" none), to mark it
+    /// in the browser.
+    pub opened: String,
 }
 
 /// The fretboard (as Chippy has): the cursor's track on a guitar's neck,
@@ -691,6 +694,9 @@ impl Engine {
                 _ => String::new(),
             },
             imported_sub: g.s.imported_sub.map_or(-1, i64::from),
+            opened: (g.s.path.as_ref())
+                .or(g.s.imported_from.as_ref())
+                .map_or(String::new(), |p| p.to_string_lossy().into_owned()),
         }
     }
 
@@ -1502,6 +1508,7 @@ mod tests {
             let v = e.view();
             assert!(v.dirty && v.has_note);
             assert_eq!(e.song_path(), song);
+            assert_eq!(e.view().opened, song);
             let t = e.tab(800.0);
             assert!(t.rows[0]
                 .labels

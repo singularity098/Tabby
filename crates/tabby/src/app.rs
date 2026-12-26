@@ -377,6 +377,8 @@ impl App {
                 let told = told.map_or(String::new(), |t| format!("{t}. "));
                 a.toast(&format!("{told}{e}"), true);
             }
+            // (Marking the song brought back or reopened.)
+            a.filter_browser();
             a.sync();
         }
         let weak = Rc::downgrade(&app);

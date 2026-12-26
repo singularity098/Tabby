@@ -180,7 +180,10 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                 items(shown, key = { "${it.path}#${it.sub}" }) { e ->
-                    val current = e.kind.toInt() == 4 && e.path == model.panel.imported && e.sub == model.panel.importedSub
+                    val current = when (e.kind.toInt()) {
+                        4 -> e.path == model.panel.imported && e.sub == model.panel.importedSub
+                        else -> e.path == model.panel.opened
+                    }
                     FileRow(e, current) { open(e, current, model, host) { path = it } }
                 }
             }
