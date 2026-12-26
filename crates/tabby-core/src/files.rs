@@ -314,7 +314,7 @@ pub fn save_with_original(d: &Document, path: &Path, original: Option<&Original>
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let bytes = to_bytes(d, &name, original)?;
-    write_whole(path, &bytes).map_err(|e| anyhow!("can't write {}: {e}", path.display()))
+    write_surely(path, &bytes).map_err(|e| anyhow!("can't write {}: {e}", path.display()))
 }
 
 /// Writes a file whole: beside it first, then put in its place, so that a
@@ -322,6 +322,16 @@ pub fn save_with_original(d: &Document, path: &Path, original: Option<&Original>
 /// A link's file is written, not the link replaced, and who may read a file
 /// stays as it was.
 pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write(path, bytes, false)
+}
+
+/// [`write_whole`], waiting for it to be on the disk itself: a power cut
+/// right after can't lose it.
+pub fn write_surely(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write(path, bytes, true)
+}
+
+fn write(path: &Path, bytes: &[u8], sync: bool) -> std::io::Result<()> {
     let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     let real = linked
         .then(|| std::fs::canonicalize(path).ok())
@@ -330,7 +340,15 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = real.clone().into_os_string();
     tmp.push(".part");
     let tmp = PathBuf::from(tmp);
-    let done = std::fs::write(&tmp, bytes).and_then(|()| {
+    let written = || {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, bytes)?;
+        if sync {
+            f.sync_all()?;
+        }
+        std::io::Result::Ok(())
+    };
+    let done = written().and_then(|()| {
         #[cfg(unix)]
         if let Ok(m) = std::fs::metadata(&real) {
             let _ = std::fs::set_permissions(&tmp, m.permissions());

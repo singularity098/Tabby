@@ -1,9 +1,11 @@
 //! A [`Document`] as a Standard MIDI File (type 1): a track of tempo and
 //! time signatures in the song's own bars (as played, repeats written
 //! out), then a track for each of the document's, as [`super::perform`]
-//! plays it.
+//! plays it, with channels of its own (more than one where some notes of its
+//! chords bend and others don't).
 
-use super::{perform, Document};
+use super::perform::perform_for_file;
+use super::Document;
 
 /// Ticks to a quarter note in the file.
 const PPQ: u32 = 480;
@@ -51,7 +53,7 @@ fn meta_text(kind: u8, s: &str) -> Vec<u8> {
 
 /// The document as a MIDI file.
 pub fn write(doc: &Document) -> Vec<u8> {
-    let perf = perform(doc);
+    let perf = perform_for_file(doc);
     let order = doc.play_order();
     // ms to ticks, bar by bar (each bar's ms spread over its quarters).
     let mut starts = Vec::new();

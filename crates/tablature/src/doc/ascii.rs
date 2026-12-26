@@ -8,9 +8,12 @@
 //!
 //! Each beat gets room by its value, with the effects marked: `h`
 //! hammer-on or pull-off, `/` slide, `b` bend, `~` vibrato, `x` dead
-//! note, `(5)` ghost note, `<12>` harmonic, `PM` palm muting above.
+//! note, `(5)` ghost note, `<12>` harmonic, `PM` palm muting above. Both
+//! voices are on the same strings, each note under the time it is struck.
 
-use super::{Beat, Document, Harmonic, Note, Slide, Track};
+use std::collections::BTreeMap;
+
+use super::{Bar, Beat, Document, Duration, Harmonic, Note, Slide, Track};
 
 /// A note as it is written on its string.
 fn cell(n: &Note) -> String {
@@ -49,14 +52,66 @@ fn cell(n: &Note) -> String {
 }
 
 /// The room a beat is given: wider for longer values.
-fn room(b: &Beat) -> usize {
-    match b.dur.base {
+fn room(base: u8) -> usize {
+    match base {
         1 => 8,
         2 => 6,
         4 => 4,
         8 => 3,
         _ => 2,
     }
+}
+
+/// What is struck at once in a bar, whichever voice it is in, and the room
+/// until what comes next.
+fn columns(bar: &Bar) -> Vec<(Vec<&Beat>, usize)> {
+    let mut struck: BTreeMap<u32, Vec<&Beat>> = BTreeMap::new();
+    let mut end = 0;
+    for voice in &bar.voices {
+        let mut at = 0;
+        for b in voice {
+            struck.entry(at).or_default().push(b);
+            at += b.dur.ticks();
+        }
+        end = end.max(at);
+    }
+    // A second voice's rests take no column of their own.
+    let mut out: Vec<(u32, Vec<&Beat>)> = Vec::new();
+    for (at, beats) in struck {
+        let first = bar.voices.first().is_some_and(|v| !v.is_empty());
+        let own = beats.iter().any(|b| !b.notes.is_empty()) || starts(bar.voice(0), at);
+        if own || !first {
+            out.push((at, beats));
+        }
+    }
+    (0..out.len())
+        .map(|i| {
+            let (at, beats) = &out[i];
+            let left = out.get(i + 1).map_or(end, |n| n.0) - at;
+            // As its value is written, or the nearest within what's left of
+            // it when the other voice comes in.
+            let base = beats
+                .iter()
+                .find(|b| b.dur.ticks() == left)
+                .map(|b| b.dur.base)
+                .or_else(|| {
+                    [1u8, 2, 4, 8]
+                        .into_iter()
+                        .find(|&v| Duration::new(v).ticks() <= left)
+                });
+            (beats.clone(), room(base.unwrap_or(16)))
+        })
+        .collect()
+}
+
+/// Whether a beat of `voice` starts at `tick`.
+fn starts(voice: &[Beat], tick: u32) -> bool {
+    let mut at = 0;
+    voice.iter().any(|b| {
+        let here = at == tick;
+        at += b.dur.ticks();
+        here
+    })
 }
 
 const NAMES: [&str; 12] = [
@@ -87,8 +142,10 @@ pub fn track(doc: &Document, t: &Track, width: usize) -> String {
     for bar in &t.bars {
         let mut above = String::new();
         let mut lines = vec![String::new(); n];
-        for b in bar.voice(0) {
-            let cells: Vec<Option<String>> = (0..n).map(|s| b.note_on(s as u8).map(cell)).collect();
+        for (beats, room) in columns(bar) {
+            // (On a string both voices strike, the first one's.)
+            let on = |s: usize| beats.iter().find_map(|b| b.note_on(s as u8));
+            let cells: Vec<Option<String>> = (0..n).map(|s| on(s).map(cell)).collect();
             let w = cells
                 .iter()
                 .flatten()
@@ -96,9 +153,9 @@ pub fn track(doc: &Document, t: &Track, width: usize) -> String {
                 .max()
                 .unwrap_or(1)
                 .max(1)
-                + room(b)
+                + room
                 - 1;
-            let pm = b.notes.iter().any(|n| n.fx.palm_mute);
+            let pm = beats.iter().flat_map(|b| &b.notes).any(|n| n.fx.palm_mute);
             let mark = if pm { "PM" } else { "" };
             above.push_str(&format!("{mark:<w$}"));
             for s in 0..n {
@@ -209,5 +266,30 @@ mod tests {
         let s = super::write(&d, Some(0), 80);
         assert!(s.contains("G|2h---4---"), "{s}");
         assert!(s.contains("e|---"), "{s}");
+    }
+
+    #[test]
+    fn writes_both_voices() {
+        let mut d = Document::new();
+        d.measures.truncate(1);
+        d.tracks[0].bars.truncate(1);
+        let beat = |base, string, fret| Beat {
+            dur: Duration::new(base),
+            notes: vec![Note::new(string, fret)],
+            ..Default::default()
+        };
+        // A melody over a bass that comes in between its notes.
+        d.tracks[0].bars[0].voices = vec![
+            vec![beat(2, 5, 7), beat(2, 5, 5)],
+            vec![
+                Beat::rest(Duration::new(4)),
+                beat(4, 0, 3),
+                beat(4, 0, 0),
+                Beat::rest(Duration::new(4)),
+            ],
+        ];
+        let s = super::write(&d, Some(0), 80);
+        assert!(s.contains("e|7-------5-----|"), "{s}");
+        assert!(s.contains("E|----3---0-----|"), "{s}");
     }
 }

@@ -35,6 +35,8 @@ pub const PPQ: u32 = 3360;
 /// A note value: its base (1 whole, 2 half, 4 quarter ... 64), dots, and
 /// tuplet (`n` in the time of `m`; 1:1 for none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Duration {
     pub base: u8,
     pub dots: u8,
@@ -193,6 +195,7 @@ impl Duration {
 
 /// How a note slides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Slide {
     #[default]
     None,
@@ -212,6 +215,7 @@ pub enum Slide {
 
 /// A harmonic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Harmonic {
     #[default]
     None,
@@ -225,6 +229,8 @@ pub enum Harmonic {
 /// A bend: points across the note, each (position 0..=60 across its
 /// length, value in hundredths of a tone: 100 a whole step).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Bend {
     pub points: Vec<(u8, i16)>,
 }
@@ -282,6 +288,7 @@ impl Bend {
 /// A grace note before a note: struck on its fret just before (or on)
 /// the beat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Grace {
     pub fret: u8,
     /// 16, 32 or 64: how long it lasts.
@@ -295,6 +302,8 @@ pub struct Grace {
 
 /// What is done to a note.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct NoteFx {
     /// Dead (muted): a percussive click, no pitch.
     pub dead: bool,
@@ -323,6 +332,7 @@ pub struct NoteFx {
 
 /// A note: struck on a string at a fret.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Note {
     /// 0 is the lowest string.
     pub string: u8,
@@ -331,6 +341,7 @@ pub struct Note {
     pub velocity: u8,
     /// Holds on the note before it on this string rather than striking.
     pub tie: bool,
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "plain"))]
     pub fx: NoteFx,
 }
 
@@ -395,6 +406,7 @@ impl Note {
 
 /// A strum across a chord.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Stroke {
     #[default]
     None,
@@ -405,6 +417,7 @@ pub enum Stroke {
 
 /// Slapped, popped or tapped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Technique {
     #[default]
     None,
@@ -415,6 +428,8 @@ pub enum Technique {
 
 /// What is done to a whole beat.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct BeatFx {
     pub stroke: Stroke,
     /// Picked down (1) or up (2).
@@ -429,11 +444,14 @@ pub struct BeatFx {
 
 /// A chord, a note or a rest (no notes) in one voice of a bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Beat {
     pub dur: Duration,
     pub notes: Vec<Note>,
     /// Text written above it.
     pub text: Option<String>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "plain"))]
     pub fx: BeatFx,
 }
 
@@ -460,6 +478,8 @@ impl Beat {
 
 /// One track's bar: a voice or two of beats.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Bar {
     pub voices: Vec<Vec<Beat>>,
 }
@@ -497,6 +517,7 @@ impl Bar {
 
 /// A bar's heading, the same in every track.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MeasureHead {
     pub sig: (u8, u8),
     /// The tempo changes to this at the bar's start (quarter notes a minute).
@@ -543,6 +564,7 @@ impl MeasureHead {
 
 /// An instrument's part, all through the song.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Track {
     pub name: String,
     /// General MIDI program.
@@ -629,6 +651,8 @@ impl Track {
 
 /// What a song is called, who wrote it, and the like.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Info {
     pub title: String,
     pub subtitle: String,
@@ -644,6 +668,7 @@ pub struct Info {
 
 /// A song written as tab.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Document {
     pub info: Info,
     /// Quarter notes a minute at the start.
@@ -652,6 +677,12 @@ pub struct Document {
     pub tracks: Vec<Track>,
     /// The format it was read from ("Guitar Pro 5", "MusicXML"...).
     pub format: String,
+}
+
+/// Nothing but what it is without being set: left out when written.
+#[cfg(feature = "serde")]
+fn plain<T: Default + PartialEq>(t: &T) -> bool {
+    *t == T::default()
 }
 
 /// The file formats [`read`] reads (by extension).

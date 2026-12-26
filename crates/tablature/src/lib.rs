@@ -50,6 +50,9 @@ pub struct Part {
     /// 0 left, 64 the middle, 127 right), in time order. Empty: the middle
     /// all through.
     pub pans: Vec<(f64, u8)>,
+    /// How loud the whole part is (MIDI's channel volume, 0 to 127), if the
+    /// file says.
+    pub volume: Option<u8>,
     pub notes: Vec<Note>,
     /// Read from a tab file: the open strings of the instrument the part
     /// is written for, lowest first, as MIDI keys with the capo counted

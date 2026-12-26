@@ -9,6 +9,13 @@ license = "MIT"
 repository = "https://github.com/singularity098/Tabby"
 rust-version = "1.88"
 
+[features]
+# The document written and read back exactly, by serde (Tabby keeps unsaved
+# changes that way). A type changed must still read what was written before:
+# a new field needs `serde(default)`.
+serde = ["dep:serde"]
+
 [dependencies]
 roxmltree = "0.20"
+serde = { version = "1", features = ["derive"], optional = true }
 zip = { version = "2", default-features = false, features = ["deflate", "deflate64"] }

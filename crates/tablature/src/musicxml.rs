@@ -82,12 +82,10 @@ pub fn write(score: &Score) -> String {
     );
     x.push_str("  <identification>\n    <encoding>\n      <software>Chippy</software>\n    </encoding>\n  </identification>\n");
     x.push_str("  <part-list>\n");
-    let mut channel = 0;
     for (i, t) in score.tracks.iter().enumerate() {
-        channel += 1;
-        if channel == 10 {
-            channel += 1;
-        }
+        // (The tenth is the drums'.)
+        let channel = i % 15 + 1;
+        let channel = if channel < 10 { channel } else { channel + 1 };
         let id = i + 1;
         let name = escape(&t.name);
         let _ = write!(
@@ -106,7 +104,7 @@ pub fn write(score: &Score) -> String {
             ),
             id = id,
             name = name,
-            ch = (channel - 1) % 16 + 1,
+            ch = channel,
             prog = t.program as u32 + 1,
         );
     }

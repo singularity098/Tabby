@@ -9,7 +9,7 @@ use tablature::doc::{Document, Performance};
 pub struct Board {
     /// String names, lowest first.
     pub strings: Vec<String>,
-    /// How many frets to draw (the highest fret the track uses, 12 to 24).
+    /// How many frets to draw (the highest fret the track uses, 12 to 36).
     pub frets: u8,
     pub dots: Vec<Dot>,
 }
@@ -64,7 +64,7 @@ pub fn board(doc: &Document, perf: &Performance, track: usize, ms: f64) -> Optio
         .unwrap_or(0);
     let mut out = Board {
         strings,
-        frets: highest.clamp(12, 24),
+        frets: highest.clamp(12, 36),
         dots: Vec::new(),
     };
     // The bar playing (the first before the song starts, the last after).
@@ -86,7 +86,7 @@ pub fn board(doc: &Document, perf: &Performance, track: usize, ms: f64) -> Optio
         };
         let now = ms >= b.start_ms && ms < b.end_ms;
         for n in &beat.notes {
-            if (n.string as usize) >= t.strings.len() {
+            if (n.string as usize) >= t.strings.len() || n.fret > out.frets {
                 continue;
             }
             match out
@@ -140,5 +140,19 @@ mod tests {
         assert_eq!((g.name.as_str(), g.fret, g.now), ("G", 3, true));
         let a = b.dots.iter().find(|d| d.string == 1).unwrap();
         assert_eq!((a.name.as_str(), a.now), ("A", false));
+    }
+
+    #[test]
+    fn the_neck_is_as_long_as_the_notes_need() {
+        let mut d = Document::new();
+        for (fret, frets, dots) in [(3, 12, 1), (15, 15, 1), (27, 27, 1), (90, 36, 0)] {
+            d.tracks[0].bars[0].voices[0] = vec![Beat {
+                dur: Duration::new(1),
+                notes: vec![Note::new(5, fret)],
+                ..Default::default()
+            }];
+            let b = board(&d, &perform(&d), 0, 1.0).unwrap();
+            assert_eq!((b.frets, b.dots.len()), (frets, dots), "fret {fret}");
+        }
     }
 }

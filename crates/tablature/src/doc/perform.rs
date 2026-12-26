@@ -2,7 +2,8 @@
 //! time (with the tempo changes and swing), and each note as MIDI events,
 //! its effects played as well as MIDI can: bends, slides and vibrato as
 //! pitch bends, hammer-ons softer, palm mutes and staccato shorter, let
-//! ring held on, grace notes, trills and tremolo picking struck.
+//! ring held on, grace notes, trills and tremolo picking struck. A note that
+//! bends on its own in a chord has a channel of its own for it.
 
 use super::{Bend, Document, Harmonic, Note, Slide, Stroke, Track, PPQ};
 use crate::meter::{beats_in, compound, Bar as MeterBar, Meter};
@@ -108,7 +109,8 @@ pub struct Performance {
     pub bars: Vec<PlayedBar>,
     pub notes: Vec<Sounding>,
     pub end_ms: f64,
-    /// The channel each track plays on.
+    /// The channel each track plays on (some of its notes may be on others:
+    /// see [`seat`]).
     pub channels: Vec<u8>,
 }
 
@@ -216,6 +218,133 @@ fn harmonic_key(h: Harmonic, fret: u8, key: u8) -> u8 {
 
 /// Plays the document through.
 pub fn perform(doc: &Document) -> Performance {
+    play(doc, true)
+}
+
+/// [`perform`] for a MIDI file: each channel is one track's all through (as
+/// far as there are enough), since programs tell the parts of a file by
+/// their channels.
+pub(super) fn perform_for_file(doc: &Document) -> Performance {
+    play(doc, false)
+}
+
+/// A channel, as the notes are given theirs.
+#[derive(Clone, Default)]
+struct Seat {
+    /// The track it is set up for.
+    owner: Option<usize>,
+    /// The notes sounding on it.
+    sounding: Vec<usize>,
+    /// When the last of its notes ends.
+    until: f64,
+}
+
+/// Times this close are one and the same, but for rounding.
+const TOGETHER_MS: f64 = 1e-6;
+
+/// When a note is let go.
+fn let_go(n: &Sounding) -> f64 {
+    n.end_ms.max(n.start_ms + 1.0)
+}
+
+/// How long a channel has been silent before another track may take it (its
+/// last notes still die away).
+const DIES_AWAY_MS: f64 = 300.0;
+
+/// Whether two notes' pitches move together (a whammy bar under a chord),
+/// or not at all. The strings of a strummed chord start a little apart, and
+/// their curves with them.
+fn bend_alike(a: &Sounding, b: &Sounding) -> bool {
+    let still = |n: &Sounding| n.bends.iter().all(|b| b.1 == 0.0);
+    if still(a) && still(b) {
+        return true;
+    }
+    let apart = (a.start_ms - b.start_ms).abs();
+    apart < 150.0
+        && a.bends.len() == b.bends.len()
+        && a.bends
+            .iter()
+            .zip(&b.bends)
+            .all(|(a, b)| (a.0 - b.0).abs() <= apart + 1.0 && (a.1 - b.1).abs() < 0.01)
+}
+
+/// The channel each note is played on, and whether it must be set up for
+/// the note's track first. A channel bends as a whole, so a note that bends
+/// apart from those sounding with it (or that sounds the same key as one,
+/// which would end both together) gets another: one of the track's own, one
+/// no track has, or, with `lend`, one of another track's that is silent.
+/// With none left it shares its track's.
+fn seat(notes: &[Sounding], mains: &[u8], lend: bool) -> Vec<(u8, bool)> {
+    const DRUMS: usize = 9;
+    let mut seats = vec![Seat::default(); 16];
+    for (t, &c) in mains.iter().enumerate().rev() {
+        seats[c as usize].owner = Some(t);
+    }
+    let main_of_any: Vec<bool> = seats.iter().map(|s| s.owner.is_some()).collect();
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    // Those that don't bend first, on the track's own channel.
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&notes[a], &notes[b]);
+        x.start_ms
+            .total_cmp(&y.start_ms)
+            .then(x.bends.is_empty().cmp(&y.bends.is_empty()).reverse())
+    });
+    let mut out = vec![(0u8, false); notes.len()];
+    for i in order {
+        let n = &notes[i];
+        let (t, main) = (n.track, mains[n.track] as usize);
+        if main == DRUMS {
+            out[i] = (DRUMS as u8, false);
+            continue;
+        }
+        for s in &mut seats {
+            s.sounding
+                .retain(|&j| let_go(&notes[j]) - n.start_ms >= TOGETHER_MS);
+        }
+        let mine = |c: &usize| seats[*c].owner == Some(t);
+        let fits = |c: &usize| {
+            seats[*c].sounding.iter().all(|&j| {
+                let m = &notes[j];
+                m.track == t && m.key != n.key && bend_alike(m, n)
+            })
+        };
+        let melodic = || (0..16).filter(|c| *c != DRUMS);
+        let own = Some(main).filter(|c| {
+            // (Lent, or shared: taken back once it is silent.)
+            if mine(c) {
+                fits(c)
+            } else {
+                seats[*c].sounding.is_empty()
+            }
+        });
+        let c = own
+            .or_else(|| melodic().find(|c| mine(c) && fits(c)))
+            .or_else(|| melodic().find(|c| seats[*c].owner.is_none()))
+            .or_else(|| {
+                melodic()
+                    .filter(|&c| {
+                        let s = &seats[c];
+                        lend && s.sounding.is_empty() && s.until + DIES_AWAY_MS <= n.start_ms
+                    })
+                    .min_by(|&a, &b| {
+                        let k = |c: usize| (main_of_any[c], seats[c].until);
+                        let (a, b) = (k(a), k(b));
+                        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+                    })
+            })
+            .or_else(|| Some(main).filter(mine))
+            .or_else(|| melodic().find(mine))
+            .unwrap_or(main);
+        let s = &mut seats[c];
+        out[i] = (c as u8, s.owner != Some(t));
+        s.owner = Some(t);
+        s.sounding.push(i);
+        s.until = s.until.max(let_go(n));
+    }
+    out
+}
+
+fn play(doc: &Document, lend: bool) -> Performance {
     let order = doc.play_order();
     let chans = channels(doc);
 
@@ -293,45 +422,52 @@ pub fn perform(doc: &Document) -> Performance {
         n.end_ms = n.end_ms.max(next.min(start + 4000.0));
     }
 
-    // The events.
-    let mut events = Vec::new();
-    for (ti, t) in doc.tracks.iter().enumerate() {
-        let ch = chans[ti];
-        // Pitch bend range: 12 semitones.
-        for (cc, value) in [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)] {
-            events.push(Event {
-                ms: 0.0,
-                track: ti,
-                msg: Msg::Control { ch, cc, value },
+    // Drum kits share the one channel drums have: it is as loud as the
+    // loudest, the others' hits softer by as much.
+    let kit = doc.tracks.iter().position(|t| t.drums);
+    let kits = doc
+        .tracks
+        .iter()
+        .filter(|t| t.drums)
+        .map(|t| t.volume.min(127))
+        .max()
+        .unwrap_or(127)
+        .max(1);
+    // What a track's channel is set to: a pitch bend range of 12 semitones,
+    // its volume, pan and sound.
+    let setup = |ti: usize, ch: u8, ms: f64| -> Vec<Event> {
+        let t = &doc.tracks[ti];
+        let volume = if t.drums { kits } else { t.volume.min(127) };
+        let mut msgs: Vec<Msg> = [
+            (101, 0),
+            (100, 0),
+            (6, 12),
+            (38, 0),
+            (101, 127),
+            (100, 127),
+            (7, volume),
+            (10, t.pan.min(127)),
+        ]
+        .into_iter()
+        .map(|(cc, value)| Msg::Control { ch, cc, value })
+        .collect();
+        if !t.drums {
+            msgs.push(Msg::Program {
+                ch,
+                program: t.program.min(127),
             });
         }
-        events.push(Event {
-            ms: 0.0,
-            track: ti,
-            msg: Msg::Control {
-                ch,
-                cc: 7,
-                value: t.volume.min(127),
-            },
-        });
-        events.push(Event {
-            ms: 0.0,
-            track: ti,
-            msg: Msg::Control {
-                ch,
-                cc: 10,
-                value: t.pan.min(127),
-            },
-        });
-        if !t.drums {
-            events.push(Event {
-                ms: 0.0,
-                track: ti,
-                msg: Msg::Program {
-                    ch,
-                    program: t.program.min(127),
-                },
-            });
+        let event = |msg| Event { ms, track: ti, msg };
+        msgs.into_iter().map(event).collect()
+    };
+
+    // The events.
+    let mut events = Vec::new();
+    for ti in 0..doc.tracks.len() {
+        // (Of several tracks on a channel, the first has it to begin with.)
+        let first = chans.iter().position(|c| *c == chans[ti]) == Some(ti);
+        if first && kit.is_none_or(|k| k == ti || !doc.tracks[ti].drums) {
+            events.extend(setup(ti, chans[ti], 0.0));
         }
     }
     // At the same moment: note offs before note ons, so a note struck
@@ -344,9 +480,17 @@ pub fn perform(doc: &Document) -> Performance {
     const BENT: u8 = 3;
     const ON: u8 = 4;
     let mut events: Vec<(u8, Event)> = events.into_iter().map(|e| (SETUP, e)).collect();
-    for n in &perf.notes {
-        let ch = chans[n.track];
+    for (n, (ch, new)) in perf.notes.iter().zip(seat(&perf.notes, &chans, lend)) {
         let track = n.track;
+        if new {
+            let set = setup(track, ch, n.start_ms);
+            events.extend(set.into_iter().map(|e| (SETUP, e)));
+        }
+        let velocity = if ch == 9 {
+            n.velocity as u32 * doc.tracks[track].volume.min(127) as u32 / kits as u32
+        } else {
+            n.velocity as u32
+        };
         let bend = |ms: f64, semis: f64| Event {
             ms,
             track,
@@ -370,7 +514,7 @@ pub fn perform(doc: &Document) -> Performance {
                 msg: Msg::NoteOn {
                     ch,
                     key: n.key,
-                    vel: n.velocity.clamp(1, 127),
+                    vel: velocity.clamp(1, 127) as u8,
                 },
             },
         ));
@@ -380,11 +524,22 @@ pub fn perform(doc: &Document) -> Performance {
         events.push((
             OFF,
             Event {
-                ms: n.end_ms.max(n.start_ms + 1.0),
+                ms: let_go(n),
                 track,
                 msg: Msg::NoteOff { ch, key: n.key },
             },
         ));
+    }
+    // What falls together does so exactly: worked out differently, one time
+    // can come out a hair after another, and a note's end cut the same key
+    // struck again.
+    events.sort_by(|a, b| a.1.ms.total_cmp(&b.1.ms));
+    let mut at = f64::MIN;
+    for (_, e) in &mut events {
+        if e.ms - at < TOGETHER_MS {
+            e.ms = at;
+        }
+        at = e.ms;
     }
     events.sort_by(|a, b| a.1.ms.total_cmp(&b.1.ms).then(a.0.cmp(&b.0)));
     perf.events = events.into_iter().map(|e| e.1).collect();
@@ -1098,5 +1253,195 @@ mod tests {
         assert!(b.iter().any(|b| b.0 > 510.0 && b.0 < 590.0 && b.1 != 2.0));
         assert_eq!(b.last().unwrap(), &(1000.0, 5.0));
         assert!(p.notes[1].legato);
+    }
+
+    /// What each note is struck with on its channel: (track, channel, key,
+    /// velocity, program, volume), and the bends sent while it sounds.
+    type Struck = (usize, u8, u8, u8, u8, u8);
+    fn heard(p: &Performance) -> Vec<(Struck, Vec<i16>)> {
+        let (mut program, mut volume) = ([0u8; 16], [0u8; 16]);
+        let mut bend = [0i16; 16];
+        let mut out: Vec<(Struck, Vec<i16>)> = Vec::new();
+        let mut on: Vec<usize> = Vec::new();
+        for e in &p.events {
+            match e.msg {
+                Msg::Program { ch, program: p } => program[ch as usize] = p,
+                Msg::Control { ch, cc: 7, value } => volume[ch as usize] = value,
+                Msg::PitchBend { ch, value } => {
+                    bend[ch as usize] = value;
+                    for &i in &on {
+                        if out[i].0 .1 == ch {
+                            out[i].1.push(value);
+                        }
+                    }
+                }
+                Msg::NoteOn { ch, key, vel } => {
+                    let c = ch as usize;
+                    on.push(out.len());
+                    let struck = (e.track, ch, key, vel, program[c], volume[c]);
+                    out.push((struck, vec![bend[c]]));
+                }
+                Msg::NoteOff { ch, key } => on.retain(|&i| (out[i].0 .1, out[i].0 .2) != (ch, key)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn chord(notes: Vec<Note>) -> Document {
+        let mut d = Document::new();
+        d.tracks[0].bars[0].voices[0] = vec![Beat {
+            dur: Duration::new(1),
+            notes,
+            ..Default::default()
+        }];
+        d
+    }
+
+    #[test]
+    fn one_note_of_a_chord_bends_alone() {
+        let mut bent = Note::new(4, 8);
+        bent.fx.bend = Some(Bend::up(100));
+        let mut d = chord(vec![Note::new(3, 5), bent, Note::new(5, 5)]);
+        d.tracks[0].program = 30;
+        for p in [perform(&d), perform_for_file(&d)] {
+            let h = heard(&p);
+            assert_eq!(h.len(), 3);
+            for ((_, ch, key, _, program, _), bends) in &h {
+                let up = bends.iter().any(|b| *b != 0);
+                // (B string, fret 8: G.)
+                assert_eq!(up, *key == 67, "key {key} on {ch}: {bends:?}");
+                assert_eq!(*program, 30);
+            }
+        }
+        // The whammy bar bends them all: on one channel.
+        let mut d = chord(vec![Note::new(3, 5), Note::new(4, 5), Note::new(5, 5)]);
+        let beat = &mut d.tracks[0].bars[0].voices[0][0];
+        beat.fx.tremolo_bar = Some(Bend::up(-100));
+        beat.fx.stroke = Stroke::Down;
+        let h = heard(&perform(&d));
+        assert!(h
+            .iter()
+            .all(|n| n.0 .1 == h[0].0 .1 && n.1.contains(&-1365)));
+    }
+
+    #[test]
+    fn the_same_key_twice_ends_each_in_its_time() {
+        // Open E held on the top string, and struck shortly on the next.
+        let mut d = chord(vec![Note::new(5, 0)]);
+        let short = Beat {
+            dur: Duration::new(4),
+            notes: vec![Note::new(4, 5)],
+            ..Default::default()
+        };
+        d.tracks[0].bars[0].voices.push(vec![short]);
+        d.normalize();
+        let h = heard(&perform(&d));
+        assert_eq!((h[0].0 .2, h[1].0 .2), (64, 64));
+        assert_ne!(h[0].0 .1, h[1].0 .1);
+    }
+
+    #[test]
+    fn many_tracks_keep_their_own_sounds() {
+        // Twenty tracks, taking turns; and two drum kits.
+        let mut d = Document::new();
+        d.measures.resize(20, d.measures[0].clone());
+        d.tracks.clear();
+        for i in 0..20u8 {
+            let mut t = Track::guitar("T");
+            (t.program, t.volume) = (i, 50 + i);
+            t.bars = vec![Bar::default(); 20];
+            t.bars[i as usize].voices = vec![vec![Beat {
+                dur: Duration::new(1),
+                notes: vec![Note::new(3, i)],
+                ..Default::default()
+            }]];
+            d.tracks.push(t);
+        }
+        for volume in [100, 50] {
+            let mut t = Track::drums("Drums");
+            t.volume = volume;
+            t.bars = vec![Bar::default(); 20];
+            t.bars[0].voices = vec![vec![Beat {
+                dur: Duration::new(1),
+                notes: vec![Note::new(0, 36)],
+                ..Default::default()
+            }]];
+            d.tracks.push(t);
+        }
+        d.normalize();
+        for p in [perform(&d), perform_for_file(&d)] {
+            for ((t, ch, _, vel, program, volume), _) in heard(&p) {
+                if t < 20 {
+                    assert_eq!((program, volume), (t as u8, 50 + t as u8));
+                } else {
+                    assert_eq!((ch, volume, vel), (9, 100, if t == 20 { 95 } else { 47 }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_files_channels_are_each_one_tracks() {
+        let mut d = Document::new();
+        let mut bent = Note::new(4, 8);
+        bent.fx.bend = Some(Bend::up(100));
+        let beat = Beat {
+            dur: Duration::new(1),
+            notes: vec![Note::new(3, 5), bent, Note::new(5, 5)],
+            ..Default::default()
+        };
+        let one = d.tracks[0].clone();
+        d.tracks = vec![one; 9];
+        for (i, t) in d.tracks.iter_mut().enumerate() {
+            t.program = i as u8;
+            t.bars[i % 3].voices = vec![vec![beat.clone()]];
+        }
+        d.normalize();
+        let h = heard(&perform_for_file(&d));
+        for (a, _) in &h {
+            assert!(h.iter().all(|(b, _)| a.1 != b.1 || a.0 == b.0));
+        }
+        // Playing it, every one of them bends apart, though there aren't
+        // channels for each track to keep two.
+        let p = perform(&d);
+        for ((_, _, key, ..), bends) in heard(&p) {
+            assert_eq!(bends.iter().any(|b| *b != 0), key == 67);
+        }
+    }
+
+    /// Times worked out in different ways differ by a hair: the end of a
+    /// note doesn't cut the same key struck then.
+    #[test]
+    fn an_end_comes_before_the_same_key_again() {
+        let mut d = Document::new();
+        d.tempo = 97.0;
+        let (three, five) = (
+            Duration::new(8).tuplet(3, 2),
+            Duration::new(16).tuplet(5, 4),
+        );
+        let beats = |dur: Duration, n: usize, string: u8, fret: u8| {
+            let beat = Beat {
+                dur,
+                notes: vec![Note::new(string, fret)],
+                ..Default::default()
+            };
+            vec![beat; n]
+        };
+        d.tracks[0].bars[0].voices = vec![beats(three, 12, 5, 0), beats(five, 20, 4, 5)];
+        d.normalize();
+        let p = perform(&d);
+        let mut on: Vec<(u8, u8)> = Vec::new();
+        for e in &p.events {
+            match e.msg {
+                Msg::NoteOn { ch, key, .. } => {
+                    assert!(!on.contains(&(ch, key)), "at {}", e.ms);
+                    on.push((ch, key));
+                }
+                Msg::NoteOff { ch, key } => on.retain(|n| *n != (ch, key)),
+                _ => {}
+            }
+        }
+        assert_eq!(p.notes.len(), 32);
     }
 }

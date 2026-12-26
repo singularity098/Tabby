@@ -16,6 +16,7 @@ pub mod original;
 pub mod paint;
 pub mod player;
 pub mod print;
+pub mod recovery;
 pub mod session;
 pub mod settings;
 pub mod view;

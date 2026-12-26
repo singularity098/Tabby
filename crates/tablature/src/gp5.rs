@@ -262,7 +262,7 @@ pub fn write(score: &Score) -> Vec<u8> {
     for (bi, change) in tempos.iter().enumerate() {
         for (ti, t) in score.tracks.iter().enumerate() {
             let events = t.bars.get(bi).map(Vec::as_slice).unwrap_or(&[]);
-            let n_strings = t.strings.len().min(7) as u8;
+            let n_strings = t.strings.len().min(255) as u8;
             let change = if ti == 0 { *change } else { None };
             if events.is_empty() {
                 // A bar with nothing in it at all: one rest a bar long.
@@ -333,12 +333,14 @@ fn write_beat(o: &mut Out, e: &Event, strings: u8, tempo: Option<i32>) {
         o.int_byte_string("");
         o.int_byte_string("");
     }
-    // Strings 1 (highest) to 7, as bits from the top.
+    // Strings 1 (highest) to 7, as bits from the top (of more, the highest
+    // seven are in the file).
     let mut notes: Vec<(u8, &crate::score::Played)> = e
         .notes
         .iter()
         .filter(|n| n.string < strings)
         .map(|n| (strings - n.string, n))
+        .filter(|n| n.0 <= 7)
         .collect();
     notes.sort_by_key(|n| n.0);
     notes.dedup_by_key(|n| n.0);
@@ -388,5 +390,50 @@ mod tests {
         assert_eq!(level(104), 13);
         assert_eq!(level(64), 8);
         assert_eq!(level(0), 0);
+    }
+
+    /// The file has room for seven strings: the highest, each note on its
+    /// own.
+    #[test]
+    fn eight_strings_keep_their_notes_in_place() {
+        use crate::score::{Played, Track, Value};
+        let mut score = crate::musicxml::tests::sample();
+        score.heads.truncate(1);
+        let strings = vec![30, 35, 40, 45, 50, 55, 59, 64];
+        let notes = [(0u8, 3u8), (1, 2), (7, 5)]
+            .map(|(string, fret)| Played {
+                string,
+                fret,
+                key: strings[string as usize] + fret,
+                velocity: 95,
+                tie_in: false,
+                tie_out: false,
+            })
+            .to_vec();
+        score.tracks = vec![Track {
+            name: "Eight".into(),
+            program: 30,
+            strings: strings.clone(),
+            bars: vec![vec![crate::score::Event {
+                value: Value {
+                    base: 1,
+                    dotted: false,
+                    triplet: false,
+                },
+                notes,
+                tuplet_start: false,
+                tuplet_stop: false,
+            }]],
+        }];
+        let d = crate::doc::gp_read::read(&write(&score)).unwrap();
+        let t = &d.tracks[0];
+        assert_eq!(t.strings, strings[1..]);
+        let got: Vec<(u8, u8)> = t.bars[0].voices[0][0]
+            .notes
+            .iter()
+            .map(|n| (t.strings[n.string as usize], n.fret))
+            .collect();
+        assert_eq!(got.len(), 2);
+        assert!(got.contains(&(35, 2)) && got.contains(&(64, 5)), "{got:?}");
     }
 }

@@ -58,6 +58,8 @@ struct Engine {
     /// A note typed, sounding: its channel and key, and the frames until
     /// it is let go.
     typed: Option<(i32, i32, usize)>,
+    /// A note was typed since the song last set the channels up.
+    auditioned: bool,
 }
 
 /// How long a note typed sounds (ms): an organ would hold it for ever.
@@ -82,6 +84,7 @@ impl Engine {
     /// Sends what the song has set up to `pos` (programs, controllers),
     /// without its notes: after a seek.
     fn replay_setup(&mut self) {
+        self.auditioned = false;
         let Some(s) = &mut self.synth else { return };
         s.reset();
         for e in self.events.iter().take(self.next) {
@@ -103,7 +106,9 @@ impl Engine {
     fn seek(&mut self, ms: f64) {
         self.all_off();
         self.pos = ms.clamp(0.0, self.end.max(0.0));
-        self.next = self.events.partition_point(|e| e.ms < self.pos);
+        // (A hair before is there too: a bar's start and its first note's can
+        // differ by the rounding.)
+        self.next = self.events.partition_point(|e| e.ms < self.pos - 0.001);
         self.next_click = self.clicks.partition_point(|c| c.0 < self.pos);
         self.replay_setup();
         if let Some(f) = &self.feed {
@@ -264,6 +269,7 @@ impl Player {
             feed: None,
             source: 1,
             typed: None,
+            auditioned: false,
         }));
         let pos = Arc::new(AtomicU64::new(0));
         let playing = Arc::new(AtomicBool::new(false));
@@ -324,6 +330,11 @@ impl Player {
             }
             if e.pos >= e.end - 1.0 {
                 e.seek(0.0);
+            } else if e.auditioned {
+                // (The typed note's sound may be on a channel another track
+                // has here: a song of many tracks passes them round.)
+                e.typed = None;
+                e.replay_setup();
             }
             if e.count_in_on {
                 // A bar of clicks at the tempo where playing starts, as
@@ -471,6 +482,7 @@ impl Player {
                 s.note_off(ch, key);
                 s.note_on(ch, key, 100);
                 e.typed = Some((ch, key, frames));
+                e.auditioned = true;
             }
         });
     }
@@ -711,5 +723,43 @@ mod tests {
             let bar = perf.bars[0].end_ms - perf.bars[0].start_ms;
             assert!((every * n as f64 - bar).abs() < 1.0, "{sig:?}: {every}");
         }
+    }
+
+    #[test]
+    fn a_typed_note_leaves_the_songs_sounds() {
+        let mut d = Document::new();
+        d.tracks[0].bars[0].voices[0] = vec![Beat {
+            dur: Duration::new(1),
+            notes: vec![Note::new(3, 5)],
+            ..Default::default()
+        }];
+        let perf = perform(&d);
+        let played = |typed: bool| {
+            let p = Player::new();
+            p.set_soundfont(Some(builtin_soundfont()));
+            p.load(&perf, &[]);
+            let rate = p.with(|e| e.rate) as usize;
+            // Into the bar, the song's sound set up already.
+            p.seek(20.0);
+            p.seek(0.5);
+            if typed {
+                p.audition(perf.channels[0], 16, 60, false);
+                p.render_offline(rate);
+            }
+            p.play();
+            p.with(|e| e.next = 0);
+            // (Struck again, without what sets its sound.)
+            p.with(|e| e.events.retain(|e| matches!(e.msg, Msg::NoteOn { .. })));
+            p.with(|e| e.events.iter_mut().for_each(|e| e.ms = 1.0));
+            p.render_offline(rate / 4).0
+        };
+        let (a, b) = (played(false), played(true));
+        assert!(a.iter().any(|s| s.abs() > 0.001), "silent");
+        let off = a
+            .iter()
+            .zip(&b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(off < 1e-3, "{off}");
     }
 }

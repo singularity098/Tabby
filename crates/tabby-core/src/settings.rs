@@ -194,7 +194,22 @@ impl Settings {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        match serde_json::to_vec_pretty(self) {
+        // (Names that aren't Unicode can't be written there: without them,
+        // or nothing would be kept at all.)
+        let mut s = self.clone();
+        let named = |p: &PathBuf| p.to_str().is_some();
+        s.recent.retain(named);
+        s.library.retain(named);
+        for p in [
+            &mut s.soundfont_dir,
+            &mut s.last_dir,
+            &mut s.browser_dir,
+            &mut s.browser_home,
+        ] {
+            *p = p.take().filter(named);
+        }
+        s.last_song = s.last_song.filter(|l| named(&l.path));
+        match serde_json::to_vec_pretty(&s) {
             Ok(b) => {
                 // (Whole or not at all: half a file would lose them all.)
                 if let Err(e) = crate::files::write_whole(p, &b) {
@@ -312,5 +327,25 @@ mod tests {
         std::fs::write(&p, br#"{"theme":"Abyss","whatever":1}"#).unwrap();
         assert_eq!(Settings::load_from(&p).theme, "Abyss");
         assert_eq!(Settings::load_from(&p).volume, 0.8);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_isnt_unicode_doesnt_lose_the_rest() {
+        use std::os::unix::ffi::OsStringExt;
+        let dir = tempfile::tempdir().unwrap();
+        // "Motörhead.gp3" as named on an old system.
+        let old = std::ffi::OsString::from_vec(b"Mot\xf6rhead.gp3".to_vec());
+        let mut s = Settings {
+            theme: "Ember".into(),
+            ..Settings::default()
+        };
+        s.add_recent(&dir.path().join("a.gp5"));
+        s.add_recent(&dir.path().join(old));
+        let p = dir.path().join("settings.json");
+        s.save_to(&p);
+        let back = Settings::load_from(&p);
+        assert_eq!(back.theme, "Ember");
+        assert_eq!(back.recent, vec![dir.path().join("a.gp5")]);
     }
 }

@@ -62,6 +62,8 @@ pub struct Played {
     pub fret: u8,
     /// The MIDI key that sounds.
     pub key: u8,
+    /// How loud it is (MIDI, 1..127).
+    pub velocity: u8,
     /// Carried on from the event before (no new attack).
     pub tie_in: bool,
     /// Carried on into the event after.
@@ -179,8 +181,11 @@ impl Beat {
     }
 }
 
-/// A chord in exact ticks: start, end, and (string, fret, key) per note.
-type RawChord = (f64, f64, Vec<(u8, u8, u8)>);
+/// A note of a chord: (string, fret, key, velocity).
+type Placed = (u8, u8, u8, u8);
+
+/// A chord in exact ticks: start, end, and its notes.
+type RawChord = (f64, f64, Vec<Placed>);
 
 /// The beat tick `t` falls in.
 fn beat_index(beats: &[Beat], t: f64) -> usize {
@@ -195,7 +200,7 @@ fn beat_index(beats: &[Beat], t: f64) -> usize {
 struct Chord {
     start: u32,
     end: u32,
-    notes: Vec<(u8, u8, u8)>,
+    notes: Vec<Placed>,
 }
 
 fn write_part(tab: &Tab, meter: &Meter, heads: &[Head]) -> Vec<Vec<Event>> {
@@ -231,10 +236,10 @@ fn write_part(tab: &Tab, meter: &Meter, heads: &[Head]) -> Vec<Vec<Event>> {
             Some(c) if (s - c.0).abs() < 1.0 => {
                 c.1 = c.1.max(e);
                 if !c.2.iter().any(|x| x.0 == n.string) {
-                    c.2.push((n.string, n.fret, n.key));
+                    c.2.push((n.string, n.fret, n.key, n.velocity));
                 }
             }
-            _ => raw.push((s, e, vec![(n.string, n.fret, n.key)])),
+            _ => raw.push((s, e, vec![(n.string, n.fret, n.key, n.velocity)])),
         }
     }
     // The beats, each with the step that fits its notes best.
@@ -297,7 +302,10 @@ fn write_part(tab: &Tab, meter: &Meter, heads: &[Head]) -> Vec<Vec<Event>> {
         let b = &beats[beat_index(&beats, s + 3.0)];
         let start = snap(s, b).min(total);
         let eb = &beats[beat_index(&beats, e)];
-        let end = snap(e, eb).max(start + b.step).min(total);
+        // (At least a step of the beat it starts in, which may be the one
+        // after the beat it was nearest to.)
+        let step = beats[beat_index(&beats, start as f64)].step;
+        let end = snap(e, eb).max(start + step).min(total);
         if start >= total {
             continue;
         }
@@ -345,7 +353,7 @@ fn write_part(tab: &Tab, meter: &Meter, heads: &[Head]) -> Vec<Vec<Event>> {
 fn spell(
     a: u32,
     b: u32,
-    notes: &[(u8, u8, u8)],
+    notes: &[Placed],
     beats: &[Beat],
     bar_starts: &[u32],
     bars: &mut [Vec<Event>],
@@ -417,10 +425,11 @@ fn spell(
             value,
             notes: notes
                 .iter()
-                .map(|&(string, fret, key)| Played {
+                .map(|&(string, fret, key, velocity)| Played {
                     string,
                     fret,
                     key,
+                    velocity,
                     tie_in: k > 0,
                     tie_out: k + 1 < n,
                 })
@@ -596,5 +605,54 @@ mod tests {
         let s = score(&notes, &m);
         assert_eq!(total(&s.tracks[0].bars[0]), 72);
         assert_eq!(total(&s.tracks[0].bars[1]), 48);
+    }
+
+    /// Whatever the rhythm, each bar's notes and rests fill it exactly.
+    #[test]
+    fn every_bar_is_as_long_as_its_time() {
+        let mut seed = 7u64;
+        let mut below = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for sig in [(4, 4), (3, 4), (6, 8), (5, 4), (7, 8)] {
+            for beat in [500.0, 230.0].repeat(100) {
+                let meter = even(beat, 4, sig);
+                // Triplets, sixteenths, and notes anywhere, long and short;
+                // chords of more notes than strings, not quite together.
+                let notes: Vec<Note> = (0..40)
+                    .flat_map(|_| {
+                        let at = below(4 * beats_in(sig) as u64) as f64 * beat;
+                        let into = match below(3) {
+                            0 => below(3) as f64 * beat / 3.0,
+                            1 => below(4) as f64 * beat / 4.0,
+                            _ => below(beat as u64) as f64,
+                        };
+                        let n = if below(4) == 0 { 8 } else { 1 };
+                        (0..n)
+                            .map(|_| {
+                                let late = if n > 1 { below(24) as f64 } else { 0.0 };
+                                let dur = 20.0 + below(900) as f64;
+                                note(at + into + late, dur, 45 + below(30) as u8)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                let tab = tab::arrange(&notes, &TUNINGS[0]);
+                let part = PartTab {
+                    name: "P".into(),
+                    program: 25,
+                    tuning: &TUNINGS[0],
+                    tab: &tab,
+                };
+                let s = build("T", &meter, &[part]);
+                for (bar, head) in s.tracks[0].bars.iter().zip(&s.heads) {
+                    let long: u32 = bar.iter().map(|e| e.value.ticks()).sum();
+                    assert_eq!(long, head.ticks(), "{sig:?}: {bar:?}");
+                }
+            }
+        }
     }
 }

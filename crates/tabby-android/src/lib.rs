@@ -383,6 +383,8 @@ struct Inner {
     /// An import finished over a song changed meanwhile: brought in once
     /// that's been asked about.
     waiting: Option<Imported>,
+    /// What to tell the user of a song brought back ([`Engine::brought_back`]).
+    told: Option<String>,
 }
 
 /// A tune imported: the song, its original music, and where it's from.
@@ -517,7 +519,10 @@ impl Engine {
         if settings.soundfont_dir.is_none() {
             settings.soundfont_dir = Some(data.join("soundfonts"));
         }
-        let s = Session::new(settings);
+        let mut s = Session::new(settings);
+        // Android ends an app in the background without a word: what wasn't
+        // saved then is back.
+        let told = s.recover(&data.join("recovery"));
         Arc::new(Engine {
             inner: Mutex::new(Inner {
                 s,
@@ -527,9 +532,16 @@ impl Engine {
                 layouts: 0,
                 scale: 1.0,
                 waiting: None,
+                told,
             }),
             search_gen: AtomicU64::new(0),
         })
+    }
+
+    /// What to tell the user of a song brought back with changes that
+    /// weren't saved (once: None after that, and when there was none).
+    pub fn brought_back(&self) -> Option<String> {
+        self.lock().told.take()
     }
 
     /// Does a named action (see `tabby_core::actions`); a message to
@@ -1291,7 +1303,7 @@ impl Engine {
 
     /// Writes a file whole, or leaves the one there as it was.
     pub fn write_file(&self, path: String, bytes: Vec<u8>) -> Result<(), TabbyError> {
-        files::write_whole(Path::new(&path), &bytes).map_err(fail)
+        files::write_surely(Path::new(&path), &bytes).map_err(fail)
     }
 
     /// The song was saved (by the app) as tab: `path` is where, or the
@@ -1388,10 +1400,12 @@ impl Engine {
             .collect()
     }
 
-    /// Saves the settings and stops playing (the app is going away).
+    /// Saves the settings, keeps what isn't saved and stops playing (the
+    /// app is going away, perhaps for good).
     pub fn pause(&self) {
         let mut g = self.lock();
         g.s.player.pause();
+        g.s.keep_unsaved_now();
         // (The app may not be back: where the cursor is, for next time.)
         g.s.remember_song(true);
         g.s.settings.save();
@@ -1455,9 +1469,54 @@ fn init_logging() {
 mod tests {
     use super::*;
 
+    /// A folder for a test's engine, and its turn: an engine sets where the
+    /// whole process keeps temporary files, so they take turns.
+    fn turn() -> (MutexGuard<'static, ()>, tempfile::TempDir) {
+        static TURN: Mutex<()> = Mutex::new(());
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let root = ROOT.get_or_init(std::env::temp_dir);
+        (turn, tempfile::tempdir_in(root).unwrap())
+    }
+
+    /// Android ends the app in the background: the song is back, unsaved.
+    #[test]
+    fn unsaved_changes_come_back() {
+        let (_turn, dir) = turn();
+        let start = || Engine::new(dir.path().to_string_lossy().into_owned());
+        let song = dir.path().join("song.gp5").to_string_lossy().into_owned();
+        {
+            let e = start();
+            assert_eq!(e.brought_back(), None);
+            e.act("digit".into(), 5, String::new());
+            let bytes = e.document_bytes("song.gp5".into()).unwrap();
+            e.write_file(song.clone(), bytes).unwrap();
+            e.saved(song.clone(), e.view().generation);
+            e.act("digit".into(), 7, String::new());
+            e.pause();
+        }
+        {
+            let e = start();
+            assert!(e.brought_back().unwrap().contains("song.gp5"));
+            assert_eq!(e.brought_back(), None);
+            let v = e.view();
+            assert!(v.dirty && v.has_note);
+            assert_eq!(e.song_path(), song);
+            let t = e.tab(800.0);
+            assert!(t.rows[0]
+                .labels
+                .iter()
+                .any(|l| l.kind == 0 && l.text == "7"));
+            // Saved, there is nothing to bring back.
+            e.saved(song.clone(), v.generation);
+            e.pause();
+        }
+        assert_eq!(start().brought_back(), None);
+    }
+
     #[test]
     fn drives_a_session() {
-        let dir = tempfile::tempdir().unwrap();
+        let (_turn, dir) = turn();
         let e = Engine::new(dir.path().to_string_lossy().into_owned());
         e.act("digit".into(), 5, String::new());
         let t = e.tab(800.0);

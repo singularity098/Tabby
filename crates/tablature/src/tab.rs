@@ -79,6 +79,8 @@ pub fn tuning_named(name: &str) -> Option<usize> {
 
 /// The highest fret used.
 pub const FRETS: u8 = 22;
+/// The most frets between the lowest and highest a hand holds down.
+const REACH: u8 = 5;
 /// Notes starting this close together are played as one chord.
 const CHORD_MS: f64 = 25.0;
 
@@ -94,7 +96,12 @@ pub struct TabNote {
     /// Played softer than the notes around it: an echo or a dying repeat
     /// (see [`soft_notes`]), shown in brackets.
     pub soft: bool,
+    /// How loud it is (MIDI, 1..127).
+    pub velocity: u8,
 }
+
+/// A note to be fingered: (start, length, key, soft, velocity).
+type Struck = (f64, f64, u8, bool, u8);
 
 /// How far back an echo looks for the louder note it repeats.
 const ECHO_MS: f64 = 1000.0;
@@ -206,6 +213,7 @@ fn fingerings(keys: &[u8], tuning: &Tuning) -> Vec<Fingering> {
     let mut cur: Vec<(u8, u8)> = Vec::new();
     fn go(
         i: usize,
+        reach: (u8, u8),
         keys: &[u8],
         tuning: &Tuning,
         cur: &mut Vec<(u8, u8)>,
@@ -220,9 +228,6 @@ fn fingerings(keys: &[u8], tuning: &Tuning) -> Vec<Fingering> {
                 .iter()
                 .fold((f64::MAX, 0.0f64), |(a, b), &f| (a.min(f), b.max(f)));
             let span = if fretted.is_empty() { 0.0 } else { hi - lo };
-            if span > 5.0 {
-                return;
-            }
             let pos = (!fretted.is_empty()).then_some((lo, hi));
             // High frets are harder to reach and read; wide chords strain.
             let cost = cur.iter().map(|p| p.1 as f64 * 0.03).sum::<f64>()
@@ -240,13 +245,46 @@ fn fingerings(keys: &[u8], tuning: &Tuning) -> Vec<Fingering> {
             if keys[i] < open || keys[i] - open > FRETS || cur.iter().any(|p| p.0 == s) {
                 continue;
             }
-            cur.push((s, keys[i] - open));
-            go(i + 1, keys, tuning, cur, out);
+            let fret = keys[i] - open;
+            // The lowest and highest fret held so far: no further apart
+            // than a hand reaches.
+            let reach = match fret {
+                0 => reach,
+                f => (reach.0.min(f), reach.1.max(f)),
+            };
+            if reach.1.saturating_sub(reach.0) > REACH {
+                continue;
+            }
+            cur.push((s, fret));
+            go(i + 1, reach, keys, tuning, cur, out);
             cur.pop();
         }
     }
-    go(0, keys, tuning, &mut cur, &mut out);
+    go(0, (u8::MAX, 0), keys, tuning, &mut cur, &mut out);
     out
+}
+
+/// Which of a chord's notes to play when no hand can play them all: the
+/// top one, then the lowest, then the others from the top down, each if it
+/// can be played with those before it. (In the chord's order.)
+fn within_reach(keys: &[u8], tuning: &Tuning) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(keys[i]));
+    if order.len() > 2 {
+        let lowest = order.pop().unwrap_or(0);
+        order.insert(1, lowest);
+    }
+    let mut kept: Vec<usize> = Vec::new();
+    for i in order {
+        let mut some = kept.clone();
+        some.push(i);
+        some.sort_unstable();
+        let of: Vec<u8> = some.iter().map(|&i| keys[i]).collect();
+        if !fingerings(&of, tuning).is_empty() {
+            kept = some;
+        }
+    }
+    kept
 }
 
 /// Where the hand goes for a fingering, from where it was (the first fret
@@ -326,6 +364,7 @@ pub fn written(notes: &[Note], places: &[Option<u8>], tuning: &Tuning) -> Option
             fret,
             key: n.key,
             soft,
+            velocity: n.velocity,
         });
     }
     out.sort_by(|a, b| {
@@ -626,7 +665,7 @@ pub fn arrange_with(notes: &[Note], tuning: &Tuning, adjust: Adjust) -> Tab {
     let shift = transpose + octave * 12;
     let mut folded = 0;
     let soft = soft_notes(notes);
-    let mut sorted: Vec<(f64, f64, u8, bool)> = notes
+    let mut sorted: Vec<Struck> = notes
         .iter()
         .zip(soft)
         .map(|(n, soft)| {
@@ -640,18 +679,21 @@ pub fn arrange_with(notes: &[Note], tuning: &Tuning, adjust: Adjust) -> Tab {
             while k > high as i32 {
                 k -= 12;
             }
-            (n.start_ms, n.dur_ms, k as u8, soft)
+            (n.start_ms, n.dur_ms, k as u8, soft, n.velocity)
         })
         .collect();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
 
     // Chords: notes starting together, at most one per string.
-    let mut chords: Vec<Vec<(f64, f64, u8, bool)>> = Vec::new();
+    let mut chords: Vec<Vec<Struck>> = Vec::new();
     for n in sorted {
         match chords.last_mut() {
             Some(c) if n.0 - c[0].0 < CHORD_MS => match c.iter_mut().find(|m| m.2 == n.2) {
                 // The same key twice (two parts together): loud if either is.
-                Some(m) => m.3 &= n.3,
+                Some(m) => {
+                    m.3 &= n.3;
+                    m.4 = m.4.max(n.4);
+                }
                 None => c.push(n),
             },
             _ => chords.push(vec![n]),
@@ -661,22 +703,32 @@ pub fn arrange_with(notes: &[Note], tuning: &Tuning, adjust: Adjust) -> Tab {
         if c.len() > tuning.strings.len() {
             // Keep the outer notes and those between, highest first.
             c.sort_by_key(|n| std::cmp::Reverse(n.2));
+            let lowest = c[c.len() - 1];
             c.truncate(tuning.strings.len());
+            if let Some(last) = c.last_mut().filter(|_| tuning.strings.len() > 1) {
+                *last = lowest;
+            }
+            // (In time order again: they start a little apart.)
+            c.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
         }
     }
+
+    // No way to play it all within reach: as much of it as there is.
+    for c in &mut chords {
+        let keys: Vec<u8> = c.iter().map(|n| n.2).collect();
+        if fingerings(&keys, tuning).is_empty() {
+            let kept = within_reach(&keys, tuning);
+            *c = kept.into_iter().map(|i| c[i]).collect();
+        }
+    }
+    chords.retain(|c| !c.is_empty());
 
     // The best fingering of each chord, over the whole part (Viterbi).
     let options: Vec<Vec<Fingering>> = chords
         .iter()
         .map(|c| {
             let keys: Vec<u8> = c.iter().map(|n| n.2).collect();
-            let mut f = fingerings(&keys, tuning);
-            if f.is_empty() {
-                // No way to play it all within reach: its top note alone.
-                let top = *keys.iter().max().unwrap();
-                f = fingerings(&[top], tuning);
-            }
-            f
+            fingerings(&keys, tuning)
         })
         .collect();
     let mut limits = vec![(0u8, FRETS); options.len()];
@@ -713,12 +765,7 @@ pub fn arrange_with(notes: &[Note], tuning: &Tuning, adjust: Adjust) -> Tab {
     let mut out = Vec::new();
     for ((chord, opts), &j) in chords.iter().zip(&options).zip(&pick) {
         let Some(f) = opts.get(j) else { continue };
-        let played: Vec<&(f64, f64, u8, bool)> = if f.places.len() == chord.len() {
-            chord.iter().collect()
-        } else {
-            chord.iter().max_by_key(|n| n.2).into_iter().collect()
-        };
-        for (n, &(string, fret)) in played.iter().zip(&f.places) {
+        for (n, &(string, fret)) in chord.iter().zip(&f.places) {
             out.push(TabNote {
                 start_ms: n.0,
                 dur_ms: n.1,
@@ -726,6 +773,7 @@ pub fn arrange_with(notes: &[Note], tuning: &Tuning, adjust: Adjust) -> Tab {
                 fret,
                 key: n.2,
                 soft: n.3,
+                velocity: n.4,
             });
         }
     }
@@ -1517,5 +1565,23 @@ mod tests {
             rows.iter().flat_map(|r| &r.cells).filter(|c| c.3).count(),
             2
         );
+    }
+
+    #[test]
+    fn keeps_what_it_can_of_a_chord_too_wide() {
+        // A piano's two hands: C2 C3 E3 G3 C5 E5 G5 is no one's chord on a
+        // guitar; most of it still is played, its top and bass among it.
+        let keys = [40, 48, 52, 55, 72, 76, 79];
+        let notes: Vec<Note> = keys.iter().map(|&k| note(0.0, k)).collect();
+        let t = arrange(&notes, &TUNINGS[0]);
+        let got: Vec<u8> = t.notes.iter().map(|n| n.key).collect();
+        assert!(got.len() >= 3, "{got:?}");
+        assert!(got.contains(&79) && got.contains(&40), "{got:?}");
+        let frets: Vec<u8> = t.notes.iter().map(|n| n.fret).filter(|&f| f > 0).collect();
+        let (lo, hi) = (frets.iter().min(), frets.iter().max());
+        assert!(hi.unwrap() - lo.unwrap() <= REACH);
+        // Two notes on one string only: the top one.
+        let t = arrange(&[note(0.0, 41), note(0.0, 42)], &TUNINGS[0]);
+        assert_eq!(t.notes.iter().map(|n| n.key).collect::<Vec<_>>(), [42]);
     }
 }

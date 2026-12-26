@@ -34,6 +34,9 @@ import java.io.File
  * the cache under its own name and opened from there, and saving writes
  * the song's bytes back to the document (and to that copy). Which document
  * the last song's copy is of is kept, to reopen it at the next start.
+ *
+ * Changes not saved when Android ends the app are the engine's to keep (as
+ * the app goes to the background, and as they are made) and bring back.
  */
 class MainActivity : ComponentActivity(), Host {
     private val app get() = application as TabbyApplication
@@ -108,8 +111,15 @@ class MainActivity : ComponentActivity(), Host {
         // comes back; with the app still there, its song is as it was.)
         val fresh = !app.started
         app.started = true
+        // Changes that weren't saved come first; a file to open then asks
+        // about them, as ever.
+        val back = engine.broughtBack()
+        if (back != null) {
+            model.toast = back
+            app.document = documentFor(engine.songPath())
+        }
         val data = intent?.data.takeIf { savedInstanceState == null }
-        if (data != null) model.guard { open(data, import = false) } else if (fresh) reopenLast()
+        if (data != null) model.guard { open(data, import = false) } else if (fresh && back == null) reopenLast()
     }
 
     /** The song open last time, back (if the setting says so). */
@@ -125,16 +135,7 @@ class MainActivity : ComponentActivity(), Host {
                 if (mine == asked) runCatching { engine.reopenLast() }.getOrDefault("") else ""
             }
             model.busy = false
-            if (path.isNotEmpty()) {
-                val file = File(path)
-                // Saved back to the document it's a copy of, or to the file
-                // itself, as when opened from the file browser.
-                if (path == last?.path) {
-                    if (canWrite(last.uri)) app.document = last
-                } else if (engine.songPath() == path && !path.startsWith(cacheDir.absolutePath)) {
-                    app.document = SongDocument(Uri.fromFile(file), file.name, path)
-                }
-            }
+            if (path.isNotEmpty()) documentFor(engine.songPath())?.let { app.document = it }
             model.refresh()
         }
     }
@@ -310,6 +311,21 @@ class MainActivity : ComponentActivity(), Host {
         val p = getSharedPreferences("document", MODE_PRIVATE)
         val uri = p.getString("uri", null) ?: return null
         return SongDocument(Uri.parse(uri), p.getString("name", null) ?: return null, p.getString("path", null) ?: return null)
+    }
+
+    /**
+     * Where the song reopened from the file `path` is saved: back to the
+     * document it's a copy of, or to the file itself, as when opened from
+     * the file browser. Null: nowhere yet (Save asks).
+     */
+    private fun documentFor(path: String): SongDocument? {
+        val last = lastDocument()
+        return when {
+            path.isEmpty() -> null
+            path == last?.path -> last.takeIf { canWrite(it.uri) }
+            path.startsWith(cacheDir.absolutePath) -> null
+            else -> SongDocument(Uri.fromFile(File(path)), File(path).name, path)
+        }
     }
 
     /** The song is in this document now: saved to it, and reopened from it at the next start. */

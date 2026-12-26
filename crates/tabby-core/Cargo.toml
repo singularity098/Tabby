@@ -12,7 +12,7 @@ default = ["import"]
 import = ["dep:chippy-tab", "dep:chippy-core"]
 
 [dependencies]
-tablature.workspace = true
+tablature = { workspace = true, features = ["serde"] }
 chippy-tab = { workspace = true, optional = true }
 chippy-core = { workspace = true, optional = true }
 # The original music kept in MXL files and the GP5 payload.

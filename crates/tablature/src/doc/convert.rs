@@ -66,6 +66,7 @@ pub fn from_parts(title: &str, parts: &[Part], meter: &Meter) -> Document {
                     fret: n.key,
                     key: n.key,
                     soft: false,
+                    velocity: n.velocity,
                 });
                 k += 1;
             }
@@ -129,6 +130,9 @@ pub fn from_parts(title: &str, parts: &[Part], meter: &Meter) -> Document {
             t
         };
         t.program = p.program;
+        if let Some(v) = p.volume {
+            t.volume = v.min(127);
+        }
         // A track has one pan: the part's as its first note starts.
         if let Some(n) = p.notes.first() {
             t.pan = p.pan_at(n.start_ms);
@@ -146,6 +150,7 @@ pub fn from_parts(title: &str, parts: &[Part], meter: &Meter) -> Document {
                 for n in &e.notes {
                     let mut note = Note::new(n.string, n.fret);
                     note.tie = n.tie_in;
+                    note.velocity = n.velocity.clamp(1, 127);
                     beat.notes.push(note);
                 }
                 beat.notes.sort_by_key(|n| n.string);
@@ -190,7 +195,8 @@ mod tests {
             start_ms: t,
             dur_ms: 480.0,
             key,
-            velocity: 100,
+            // Each its own: they stay as loud as they were.
+            velocity: key + 20,
             legato: false,
         };
         let mut lead = Part::new(
@@ -199,6 +205,7 @@ mod tests {
             vec![n(0.0, 64), n(500.0, 67), n(1000.0, 69), n(2000.0, 71)],
         );
         lead.pans = vec![(0.0, 30), (1000.0, 90)];
+        lead.volume = Some(70);
         let parts = vec![
             lead,
             Part::drums("Drums", vec![n(0.0, 36), n(0.0, 42), n(1000.0, 38)]),
@@ -212,6 +219,18 @@ mod tests {
         assert_eq!(d.tracks[0].key_of(&v[0].notes[0]), 64);
         assert!(d.tracks[1].drums);
         assert_eq!(d.tracks[1].bars[0].voices[0][0].notes.len(), 2);
+        for t in &d.tracks {
+            for n in t
+                .bars
+                .iter()
+                .flat_map(|b| &b.voices[0])
+                .flat_map(|b| &b.notes)
+            {
+                assert_eq!(n.velocity, t.key_of(n) + 20);
+            }
+        }
+        let usual = Track::drums("").volume;
+        assert_eq!((d.tracks[0].volume, d.tracks[1].volume), (70, usual));
         // Panned as the part starts; the drums in the middle.
         assert_eq!((d.tracks[0].pan, d.tracks[1].pan), (30, 64));
         assert_eq!(parts[0].pan_at(-1.0), 64);

@@ -29,7 +29,7 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   cartridges and sound archives (SDAT), tracker modules, and the DOS MIDI
   formats: Doom's MUS, XMIDI, HMP and HMI...)
   becomes a new song, each channel a track fingered on a guitar or bass, in
-  bars worked out from the music. They are *imported*, never opened: there
+  bars worked out from the music, each note as loud as it was. They are *imported*, never opened: there
   is no writing changes back into a game's music, so the result is saved as
   tab. A file holding several tunes (an NSF, a VGM with a track list, a GBA
   ROM or DS cartridge) opens like a folder in the file browser, listing
@@ -72,10 +72,16 @@ the style of its sibling, [Chippy](https://github.com/singularity098/Chippy).
   white.
 * **Plays it through a SoundFont** (SF2), as Chippy plays MIDI, with every
   effect heard as well as MIDI allows (bends, slides and vibrato as pitch
-  bends, hammer-ons softer, palm mutes and staccato shorter...). Before any
+  bends, a note bent in a chord on its own while the others stay, hammer-ons
+  softer, palm mutes and staccato shorter...). Before any
   SoundFont is chosen it plays through a small built-in one (made in code:
   a plucked-string guitar and bass, sustained and overdriven tones, a drum
   kit), which stays in the list beside the others.
+* **Unsaved changes survive** a crash, a power cut, or Android closing the
+  app in the background: Tabby keeps a copy of them a few seconds after each
+  change (and, on Android, as the app is left), and starts with them the next
+  time, still unsaved. The song's own file is never written until you save;
+  saving, or choosing not to, removes the copy.
 * **Practice**: play slower (down to a quarter of the speed, to learn a
   passage) or faster (to practise it at speed), at the music's own pitch;
   loop the selected bars; a metronome and a count-in; mute and solo tracks;
@@ -198,6 +204,8 @@ in the list, to be chosen again.
 Settings are kept in `~/.config/tabby/settings.json` (on Windows
 `%APPDATA%\tabby\config\settings.json`, or the `tabby-settings` folder
 beside `tabby.exe` in the portable zip; `TABBY_HOME` overrides both).
+Unsaved changes are kept in the `recovery` folder beside it, in a numbered
+folder for each Tabby running.
 
 The command line opens or imports a file: `tabby song.gp5`,
 `tabby --fullscreen` (or `--windowed`), `tabby --version`, `tabby --help`.

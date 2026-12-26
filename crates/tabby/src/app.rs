@@ -360,13 +360,22 @@ impl App {
         {
             let mut a = app.borrow_mut();
             a.init_ui();
-            if let Some(p) = opts.open {
+            // Changes a Tabby before this one ended without saving come
+            // first; a file to open then asks about them, as ever.
+            let kept = tabby_core::settings::config_dir().map(|d| d.join("recovery"));
+            let told = kept.and_then(|d| a.s.recover(&d));
+            if let Some(told) = &told {
+                a.toast(told, false);
+                open_soon(opts.open.into_iter().collect());
+            } else if let Some(p) = opts.open {
                 a.open_external(&p);
             } else if let Some(last) = a.s.song_to_reopen() {
                 a.reopen(last);
             }
             if let Some(e) = a.s.player.error.clone() {
-                a.toast(&e, true);
+                // (With what was brought back, not over it.)
+                let told = told.map_or(String::new(), |t| format!("{t}. "));
+                a.toast(&format!("{told}{e}"), true);
             }
             a.sync();
         }
@@ -476,6 +485,7 @@ impl App {
                     a.sync();
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
+                a.s.forget_unsaved();
                 a.remember_window();
             }
             slint::CloseRequestResponse::HideWindow
@@ -561,6 +571,8 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.remember_window();
+        // (Ended some other way than by closing the window: not asked about.)
+        self.s.keep_unsaved_now();
         self.s.remember_song(true);
         self.s.player.pause();
         self.s.settings.save();
@@ -1019,6 +1031,7 @@ impl App {
         });
         on!(app, ui, on_close_window, |a| {
             if a.confirm_discard() {
+                a.s.forget_unsaved();
                 a.shutdown();
                 let _ = slint::quit_event_loop();
             }

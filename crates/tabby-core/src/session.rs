@@ -12,6 +12,7 @@ use crate::editor::{Cursor, Editor, NoteRef};
 use crate::files::{self, Kind};
 use crate::original::Original;
 use crate::player::{self, Player};
+use crate::recovery::{Recovery, Unsaved};
 use crate::settings::{LastSong, Settings};
 
 /// The speeds offered for practice, as fractions of the written tempo.
@@ -64,6 +65,8 @@ pub struct Session {
     /// A warning about the file just opened (its extension is wrong for
     /// what it holds), for the window to show and take.
     pub warning: Option<String>,
+    /// Where unsaved changes are kept (see [`Session::recover`]).
+    recovery: Option<Recovery>,
 }
 
 impl Session {
@@ -90,6 +93,7 @@ impl Session {
             soundfont_name: String::new(),
             original: None,
             warning: None,
+            recovery: None,
         };
         s.player.set_source(s.settings.sound);
         s.load_soundfont();
@@ -277,6 +281,85 @@ impl Session {
         self.settings.last_song = None;
         self.player.stop();
         self.refresh();
+    }
+
+    // --------------------------------------------------- unsaved changes
+
+    /// Keeps a copy of the song's unsaved changes in `dir` from now on, and
+    /// brings back a song left there by a Tabby that ended without asking
+    /// about them: still unsaved, and of the file it was. What to tell the
+    /// user then.
+    pub fn recover(&mut self, dir: &Path) -> Option<String> {
+        let (mut recovery, song) = match Recovery::start(dir) {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("can't keep unsaved changes in {}: {e}", dir.display());
+                return None;
+            }
+        };
+        let told = song.map(|song| {
+            let place = LastSong {
+                path: PathBuf::new(),
+                sub: None,
+                track: song.track,
+                measure: song.measure,
+            };
+            self.load(song.doc, song.original);
+            self.path = song.path;
+            self.imported_from = song.imported_from;
+            self.imported_sub = song.imported_sub;
+            self.editor.dirty = true;
+            self.restore_place(&place);
+            self.refresh();
+            recovery.is_of((self.song, self.editor.generation));
+            let file = self.path.as_ref().and_then(|p| p.file_name());
+            match file {
+                Some(f) => format!(
+                    "Brought back the changes to {} that weren't saved",
+                    f.to_string_lossy()
+                ),
+                None => "Brought back the song that wasn't saved".into(),
+            }
+        });
+        self.recovery = Some(recovery);
+        told
+    }
+
+    /// Keeps the copy of unsaved changes as the song is: written a little
+    /// after each change (or `at_once`), gone once nothing is unsaved.
+    fn keep_unsaved(&mut self, at_once: bool) {
+        let Some(r) = &mut self.recovery else { return };
+        if !self.editor.dirty {
+            r.clear();
+            return;
+        }
+        let now = (self.song, self.editor.generation);
+        if r.due(now, at_once) {
+            let mut song = Unsaved::new(self.editor.doc.clone());
+            song.path = self.path.clone();
+            song.imported_from = self.imported_from.clone();
+            song.imported_sub = self.imported_sub;
+            song.track = self.editor.cursor.track;
+            song.measure = self.editor.cursor.measure;
+            song.original = self.original.clone();
+            r.keep(now, song);
+        }
+    }
+
+    /// The app may be ended from here on without a word: what isn't saved is
+    /// put on the disk now.
+    pub fn keep_unsaved_now(&mut self) {
+        self.keep_unsaved(true);
+        if let Some(r) = &self.recovery {
+            r.wait(std::time::Duration::from_secs(2));
+        }
+    }
+
+    /// Tabby ends, the user asked about unsaved changes: their copy goes.
+    pub fn forget_unsaved(&mut self) {
+        if let Some(mut r) = self.recovery.take() {
+            r.clear();
+        }
     }
 
     /// Keeps which song is open for next time (see
@@ -543,6 +626,7 @@ impl Session {
     /// Where the playhead is, and (while playing, if following) the cursor
     /// moved to the beat sounding: (ms, the beat's measure and index).
     pub fn tick(&mut self) -> (f64, Option<(usize, usize)>) {
+        self.keep_unsaved(false);
         let st = self.player.status();
         let c = self.editor.cursor;
         let beat = self
