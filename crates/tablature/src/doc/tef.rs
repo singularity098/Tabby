@@ -91,7 +91,7 @@ impl<'a> R<'a> {
 fn text(b: &[u8]) -> String {
     match std::str::from_utf8(b) {
         Ok(s) => s.to_string(),
-        Err(_) => b.iter().map(|&c| c as char).collect(),
+        Err(_) => b.iter().map(|&c| super::from_1252(c)).collect(),
     }
 }
 

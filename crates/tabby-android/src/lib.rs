@@ -14,8 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tabby_core::files::{self, Kind};
 use tabby_core::layout::{self, Layout, Style};
+use tabby_core::original::Original;
 use tabby_core::paint::{self, TextKind};
 use tabby_core::settings::Settings;
+use tabby_core::tablature::doc::{extension, Document, WRITES};
 use tabby_core::{NoteRef, Session};
 
 #[cfg(target_os = "android")]
@@ -378,12 +380,29 @@ struct Inner {
     layouts: u64,
     /// What the layout is drawn scaled by.
     scale: f32,
+    /// An import finished over a song changed meanwhile: brought in once
+    /// that's been asked about.
+    waiting: Option<Imported>,
 }
+
+/// A tune imported: the song, its original music, and where it's from.
+type Imported = (Document, Option<Original>, PathBuf, Option<u32>);
 
 /// What a layout was made for.
 type Laid = (u64, i32, usize, Option<(usize, usize)>, i32, u8);
 
 impl Inner {
+    fn take_import(&mut self) {
+        let Some((doc, original, p, sub)) = self.waiting.take() else {
+            return;
+        };
+        // Unchanged, it's not worth asking to save.
+        self.s.imported(doc, original, &p, sub);
+        self.s.editor.cursor = tabby_core::Cursor::default();
+        self.s.player.stop();
+        self.s.refresh();
+    }
+
     fn relayout(&mut self) {
         let e = &self.s.editor;
         let st = &self.s.settings;
@@ -507,6 +526,7 @@ impl Engine {
                 laid: (0, 0, 0, None, 0, 0),
                 layouts: 0,
                 scale: 1.0,
+                waiting: None,
             }),
             search_gen: AtomicU64::new(0),
         })
@@ -953,8 +973,9 @@ impl Engine {
     /// What's in a folder that Tabby reads; it's where the browser is now.
     pub fn list_folder(&self, path: String) -> FolderList {
         let dir = PathBuf::from(&path);
-        let mut g = self.lock();
-        g.s.settings.browser_dir = Some(dir.clone());
+        self.lock().s.settings.browser_dir = Some(dir.clone());
+        // (Not while it holds the engine, which the screen asks each frame:
+        // a big archive or a slow card takes a moment.)
         let (entries, status) = match files::list_dir(&dir) {
             Ok(v) => (
                 v.iter().map(|e| entry(e, None)).collect(),
@@ -1160,25 +1181,29 @@ impl Engine {
         let p = PathBuf::from(&path);
         let opened = files::open_checked(&p).map_err(fail)?;
         let mut g = self.lock();
-        g.s.editor.load(opened.doc);
-        g.s.set_original(opened.original);
+        g.s.load(opened.doc, opened.original);
         // Saving goes through the app (a document, not a path), but the
         // whole path is kept: it's what reopens the song at start-up (the
-        // name alone was never found again). One in an archive keeps its
-        // place (to say so), and is saved somewhere else.
-        if files::in_archive(&p).is_some() {
-            g.s.path = None;
-            g.s.imported_from = Some(p.clone());
-        } else {
-            g.s.path = Some(p.clone());
-            g.s.imported_from = None;
-        }
+        // name alone was never found again). One in an archive, or of a
+        // format Tabby can't write, keeps its place (to say so), and is
+        // saved somewhere else.
+        g.s.path = files::save_target(Some(&p));
+        g.s.imported_from = g.s.path.is_none().then_some(p);
         g.s.imported_sub = None;
         g.s.remember_song(false);
         g.s.settings.save();
         g.s.player.stop();
         g.s.refresh();
         Ok(opened.warning)
+    }
+
+    /// The file the song is in (a copy in the cache, for a document), or
+    /// empty when it is in none that Tabby can save to: a new song, one
+    /// imported.
+    pub fn song_path(&self) -> String {
+        let g = self.lock();
+        let p = g.s.path.as_ref().map(|p| p.to_string_lossy().into_owned());
+        p.unwrap_or_default()
     }
 
     /// The tunes in a file to import (one line each).
@@ -1193,8 +1218,10 @@ impl Engine {
 
     /// Imports tune `sub` (a [`FileEntry`]'s; -1 the file's own, or its
     /// first) of a MIDI file or chiptune. Slow for chiptunes: call it off
-    /// the main thread.
-    pub fn import_file(&self, path: String, sub: i64) -> Result<(), TabbyError> {
+    /// the main thread. If the song isn't the one it was at `generation`
+    /// (the panel's) any more, it is left as it is (false), and the import
+    /// waits for [`Engine::take_import`].
+    pub fn import_file(&self, path: String, sub: i64, generation: u64) -> Result<bool, TabbyError> {
         let p = PathBuf::from(&path);
         let sub = if sub >= 0 {
             u32::try_from(sub).ok()
@@ -1205,12 +1232,22 @@ impl Engine {
         };
         let (doc, original) = files::import_with_original(&p, sub).map_err(fail)?;
         let mut g = self.lock();
-        // Unchanged, it's not worth asking to save.
-        g.s.imported(doc, original, &p, sub);
-        g.s.editor.cursor = tabby_core::Cursor::default();
-        g.s.player.stop();
-        g.s.refresh();
-        Ok(())
+        g.waiting = Some((doc, original, p, sub));
+        let same = g.s.editor.generation == generation;
+        if same {
+            g.take_import();
+        }
+        Ok(same)
+    }
+
+    /// Brings in the import that waits.
+    pub fn take_import(&self) {
+        self.lock().take_import();
+    }
+
+    /// Lets go of the import that waits, if one does.
+    pub fn drop_import(&self) {
+        self.lock().waiting = None;
     }
 
     /// The song written in the format `name`'s extension says (with the
@@ -1218,7 +1255,7 @@ impl Engine {
     pub fn document_bytes(&self, name: String) -> Result<Vec<u8>, TabbyError> {
         let g = self.lock();
         // The pages, to print.
-        if tabby_core::tablature::doc::extension(&name) == "pdf" {
+        if extension(&name) == "pdf" {
             let (st, e) = (&g.s.settings, &g.s.editor);
             let sheets = tabby_core::print::sheets(
                 &e.doc,
@@ -1241,19 +1278,35 @@ impl Engine {
             .map(|_| files::keeps_original(Path::new(&name)))
     }
 
-    /// The song was saved (by the app) as `name`.
-    pub fn saved(&self, name: String) {
+    /// The name to save as, `name` chosen: with `ext` after it, if it ends
+    /// in no format Tabby writes (the extension taken off in the picker, or
+    /// something put after it there).
+    pub fn name_to_save(&self, name: String, ext: String) -> String {
+        let has = extension(&name);
+        if matches!(has.as_str(), "pdf" | "xml" | "midi") || WRITES.contains(&has.as_str()) {
+            return name;
+        }
+        format!("{name}.{ext}")
+    }
+
+    /// Writes a file whole, or leaves the one there as it was.
+    pub fn write_file(&self, path: String, bytes: Vec<u8>) -> Result<(), TabbyError> {
+        files::write_whole(Path::new(&path), &bytes).map_err(fail)
+    }
+
+    /// The song was saved (by the app) as tab: `path` is where, or the
+    /// app's own copy of the document. An edit since `generation` (the
+    /// panel's, when it was written) is still to save.
+    pub fn saved(&self, path: String, generation: u64) {
         let mut g = self.lock();
-        if files::kind(Path::new(&name)) == Kind::Tab {
-            // Written back to the file it came from: its path stays (to
-            // reopen it). Another document: only its name is known.
-            let same = g.s.path.as_ref().and_then(|p| p.file_name()) == Some(name.as_ref());
-            if !same {
-                g.s.path = Some(PathBuf::from(name));
-            }
-            g.s.imported_from = None;
+        g.s.path = Some(PathBuf::from(path));
+        g.s.imported_from = None;
+        g.s.imported_sub = None;
+        if g.s.editor.generation == generation {
             g.s.editor.dirty = false;
         }
+        g.s.remember_song(true);
+        g.s.settings.save();
     }
 
     /// A file name to offer for saving.
@@ -1349,14 +1402,31 @@ impl Engine {
     /// empty if nothing was opened. Slow for a chiptune: call it off the
     /// main thread.
     pub fn reopen_last(&self) -> String {
-        let mut g = self.lock();
-        let Some(last) = g.s.song_to_reopen() else {
-            return String::new();
+        let (last, generation) = {
+            let g = self.lock();
+            let Some(last) = g.s.song_to_reopen() else {
+                return String::new();
+            };
+            (last, g.s.editor.generation)
         };
-        match g.s.reopen(&last) {
-            Ok(()) => last.path.to_string_lossy().into_owned(),
+        let path = last.path.to_string_lossy().into_owned();
+        let done = if files::kind(&last.path) == Kind::Import {
+            self.import_file(path.clone(), last.sub.map_or(-1, i64::from), generation)
+        } else {
+            self.open_file(path.clone()).map(|_| true)
+        };
+        match done {
+            Ok(true) => {
+                self.lock().s.restore_place(&last);
+                path
+            }
+            // (Something else begun meanwhile: that stays.)
+            Ok(false) => {
+                self.drop_import();
+                String::new()
+            }
             Err(e) => {
-                log::warn!("couldn't reopen {}: {e}", last.path.display());
+                log::warn!("couldn't reopen {path}: {e}");
                 String::new()
             }
         }
@@ -1464,7 +1534,46 @@ mod tests {
         // its whole path. (Here, not a test of its own: the settings'
         // folder is the process's.)
         e.open_file(p.to_string_lossy().into_owned()).unwrap();
-        e.saved("x.gp5".into());
+        assert_eq!(e.song_path(), p.to_string_lossy());
+        e.act("digit".into(), 9, String::new());
+        let before = e.view().generation;
+        e.act("right".into(), 0, String::new());
+        e.act("digit".into(), 8, String::new());
+        // (Edited while it was written: still to save.)
+        e.saved(e.song_path(), before);
+        assert!(e.view().dirty);
+        e.saved(e.song_path(), e.view().generation);
+        assert!(!e.view().dirty);
+        // A new song is in no file, not in the last one's.
+        e.act("new".into(), 0, String::new());
+        assert_eq!(e.song_path(), "");
+        // An import finished over a song changed meanwhile waits.
+        e.act("digit".into(), 4, String::new());
+        let midi = dir.path().join("tune.mid");
+        std::fs::write(&midi, e.document_bytes("tune.mid".into()).unwrap()).unwrap();
+        let midi = midi.to_string_lossy().into_owned();
+        let was = e.view().generation;
+        e.act("digit".into(), 6, String::new());
+        assert!(!e.import_file(midi.clone(), -1, was).unwrap());
+        assert!(e.view().dirty && e.view().imported.is_empty());
+        e.take_import();
+        assert_eq!(e.view().imported, midi);
+        assert!(e.import_file(midi, -1, e.view().generation).unwrap());
+        // Names chosen without an extension, or with one put after it.
+        let name = |n: &str| e.name_to_save(n.into(), "gp5".into());
+        assert_eq!(name("Mr. Brownstone"), "Mr. Brownstone.gp5");
+        assert_eq!(name("a.mid (1)"), "a.mid (1).gp5");
+        assert_eq!(name("a.PDF"), "a.PDF");
+        assert_eq!(name("a.mxl"), "a.mxl");
+        e.write_file(p.to_string_lossy().into_owned(), b"no song".to_vec())
+            .unwrap();
+        assert!(e.open_file(p.to_string_lossy().into_owned()).is_err());
+        e.write_file(
+            p.to_string_lossy().into_owned(),
+            e.document_bytes("x.gp5".into()).unwrap(),
+        )
+        .unwrap();
+        e.open_file(p.to_string_lossy().into_owned()).unwrap();
         e.pause();
         drop(e);
         let e = Engine::new(dir.path().to_string_lossy().into_owned());

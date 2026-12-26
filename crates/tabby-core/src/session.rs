@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result};
 use tablature::doc::{perform, Document, Performance};
 
-use crate::editor::Editor;
+use crate::editor::{Cursor, Editor, NoteRef};
 use crate::files::{self, Kind};
 use crate::original::Original;
 use crate::player::{self, Player};
@@ -16,6 +16,17 @@ use crate::settings::{LastSong, Settings};
 
 /// The speeds offered for practice, as fractions of the written tempo.
 pub const SPEEDS: [f64; 11] = [0.25, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.25, 1.5];
+
+/// Where a box of text being typed in belongs: the cursor, and what was
+/// selected.
+#[derive(Clone, Debug)]
+struct Place {
+    cursor: Cursor,
+    selection: Option<(usize, usize)>,
+    picked: Vec<NoteRef>,
+    /// The song's tracks and bars: with others now, the place may be gone.
+    size: (usize, usize),
+}
 
 pub struct Session {
     pub editor: Editor,
@@ -31,6 +42,14 @@ pub struct Session {
     pub perf: Performance,
     /// The editor generation the performance was made for.
     perf_generation: u64,
+    /// The metronome's clicks in it.
+    clicks: Vec<(f64, bool)>,
+    /// Counts the songs opened, imported and begun, to tell whether it is
+    /// still the same one.
+    pub song: u64,
+    /// The boxes of text being typed in, and where each belongs (None: to a
+    /// song no longer open).
+    typing: Vec<(String, Option<Place>)>,
     /// The practice speed (1 as written).
     pub speed: f64,
     /// Loop the selected bars while playing.
@@ -62,6 +81,9 @@ impl Session {
             imported_sub: None,
             perf: Performance::default(),
             perf_generation: 0,
+            clicks: Vec::new(),
+            song: 0,
+            typing: Vec::new(),
             speed: 1.0,
             looping: false,
             follow: true,
@@ -116,8 +138,7 @@ impl Session {
         match files::kind(path) {
             Kind::Tab | Kind::ReadOnlyTab => {
                 let opened = files::open_checked(path)?;
-                self.editor.load(opened.doc);
-                self.set_original(opened.original);
+                self.load(opened.doc, opened.original);
                 self.warning = opened.warning;
                 // A file Tabby can't write back keeps its name for Save As.
                 self.path = files::save_target(Some(path));
@@ -152,8 +173,7 @@ impl Session {
         path: &Path,
         sub: Option<u32>,
     ) {
-        self.editor.load(d);
-        self.set_original(original);
+        self.load(d, original);
         self.path = None;
         self.imported_from = Some(path.to_path_buf());
         self.imported_sub = sub;
@@ -162,6 +182,75 @@ impl Session {
         // (or another of its tunes) doesn't ask to save it (the game's
         // music is still there).
         self.editor.dirty = false;
+    }
+
+    /// Takes another song in place of the one open.
+    pub fn load(&mut self, d: Document, original: Option<Original>) {
+        self.editor.load(d);
+        self.set_original(original);
+        self.song += 1;
+        for t in &mut self.typing {
+            t.1 = None;
+        }
+    }
+
+    // ----------------------------------------------------- boxes of text
+
+    fn size(&self) -> (usize, usize) {
+        let d = &self.editor.doc;
+        (d.tracks.len(), d.measures.len())
+    }
+
+    fn place(&self) -> Place {
+        let e = &self.editor;
+        Place {
+            cursor: e.cursor,
+            selection: e.selection,
+            picked: e.picked.clone(),
+            size: self.size(),
+        }
+    }
+
+    fn go_to(&mut self, p: Place) {
+        let e = &mut self.editor;
+        e.cursor = p.cursor;
+        e.selection = p.selection;
+        e.picked = p.picked;
+        e.clamp();
+    }
+
+    /// A box of text (`field`) is gone into: what is typed there is for
+    /// where the cursor is now, wherever it has moved to by the time the
+    /// text is handed over (a click on another beat, the playing).
+    pub fn start_typing(&mut self, field: &str) {
+        self.typing.retain(|t| t.0 != field);
+        let here = self.place();
+        self.typing.push((field.to_string(), Some(here)));
+    }
+
+    /// The box is left, whatever was typed in it handed over.
+    pub fn stop_typing(&mut self, field: &str) {
+        self.typing.retain(|t| t.0 != field);
+    }
+
+    /// Does `f`, which takes the text typed in `field`, where that typing
+    /// began ([`Session::start_typing`]; else at the cursor). None, doing
+    /// nothing, when the song it was for has gone.
+    pub fn typed<R>(&mut self, field: &str, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
+        let began = self.typing.iter().position(|t| t.0 == field);
+        let there = match began.map(|i| self.typing.remove(i).1) {
+            None => return Some(f(self)),
+            Some(None) => return None,
+            Some(Some(p)) => p,
+        };
+        if there.size != self.size() {
+            return Some(f(self));
+        }
+        let now = self.place();
+        self.go_to(there);
+        let r = f(self);
+        self.go_to(now);
+        Some(r)
     }
 
     /// Whether the song is tune `sub` of `path`, as imported.
@@ -181,8 +270,7 @@ impl Session {
 
     /// Starts a new song.
     pub fn new_document(&mut self) {
-        self.editor.load(Document::new());
-        self.set_original(None);
+        self.load(Document::new(), None);
         self.path = None;
         self.imported_from = None;
         self.imported_sub = None;
@@ -269,10 +357,7 @@ impl Session {
     }
 
     pub fn save_as(&mut self, path: &Path) -> Result<()> {
-        let mut path = path.to_path_buf();
-        if path.extension().is_none() {
-            path.set_extension("gp5");
-        }
+        let path = files::with_extension(path);
         files::save_with_original(&self.editor.doc, &path, self.original.as_ref())?;
         if files::kind(&path) == Kind::Tab {
             self.path = Some(path.clone());
@@ -337,9 +422,15 @@ impl Session {
             return;
         }
         self.perf_generation = self.editor.generation;
-        self.perf = perform(&self.editor.doc);
-        let clicks = player::clicks(&self.editor.doc, &self.perf);
-        self.player.load(&self.perf, &clicks);
+        let perf = perform(&self.editor.doc);
+        let clicks = player::clicks(&self.editor.doc, &perf);
+        // (A mute, a title or a marker changes nothing played: the playing
+        // isn't interrupted for it.)
+        if perf != self.perf || clicks != self.clicks {
+            self.player.load(&perf, &clicks);
+            self.perf = perf;
+            self.clicks = clicks;
+        }
         self.update_audible();
         self.update_loop();
     }
@@ -386,21 +477,15 @@ impl Session {
 
     /// One step slower or faster through [`SPEEDS`].
     pub fn step_speed(&mut self, up: bool) {
-        let i = SPEEDS
-            .iter()
-            .position(|&s| s >= self.speed - 1e-9)
-            .unwrap_or(SPEEDS.len() - 1);
-        let j = if up {
-            (i + 1).min(SPEEDS.len() - 1)
+        let now = self.speed;
+        let next = if up {
+            SPEEDS.iter().copied().find(|&s| s > now + 1e-9)
         } else {
-            i.saturating_sub(1)
+            SPEEDS.iter().copied().rev().find(|&s| s < now - 1e-9)
         };
-        let j = if !up && SPEEDS[i] > self.speed + 1e-9 {
-            i.saturating_sub(1)
-        } else {
-            j
-        };
-        self.set_speed(SPEEDS[j]);
+        if let Some(s) = next {
+            self.set_speed(s);
+        }
     }
 
     /// Plays from the cursor's beat (or goes on from where it paused).
@@ -518,10 +603,13 @@ impl Session {
     }
 
     /// Plays the note under the cursor (after typing it).
-    pub fn audition(&self) {
+    pub fn audition(&mut self) {
         if !self.settings.audition {
             return;
         }
+        // The song as it is now first: taking it up afterwards would cut
+        // the note off.
+        self.refresh();
         let e = &self.editor;
         let Some(n) = e.note() else { return };
         let t = e.track();
@@ -648,7 +736,76 @@ mod tests {
         assert_eq!(s.speed, 0.6);
         s.step_speed(false);
         assert_eq!(s.speed, 0.5);
+        // From a speed that isn't one of the steps, to the nearest one that
+        // way (and no further than the last).
+        s.set_speed(0.55);
+        s.step_speed(true);
+        assert_eq!(s.speed, 0.6);
+        s.set_speed(0.55);
+        s.step_speed(false);
+        assert_eq!(s.speed, 0.5);
+        s.set_speed(2.0);
+        s.step_speed(true);
+        assert_eq!(s.speed, 2.0);
+        s.step_speed(false);
+        assert_eq!(s.speed, 1.5);
         assert!(s.title().contains("x.musicxml"));
+        // A name with a full stop in it is a name, not a format.
+        s.save_as(&dir.path().join("Mr. Brownstone")).unwrap();
+        assert!(dir.path().join("Mr. Brownstone.gp5").is_file());
+    }
+
+    #[test]
+    fn text_goes_where_its_typing_began() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TABBY_HOME", dir.path());
+        let mut s = Session::new(Settings::default());
+        for _ in 0..3 {
+            s.editor.digit(5);
+            s.editor.right();
+        }
+        s.editor.home();
+        let text = |s: &Session, k: usize| s.editor.doc.tracks[0].bars[0].voices[0][k].text.clone();
+        // Typed over the first beat, handed over once the cursor (clicked
+        // away) is on the third.
+        s.act("typing", 0, "text");
+        s.editor.right();
+        s.editor.right();
+        s.act("text", 0, "Solo");
+        assert_eq!(text(&s, 0).as_deref(), Some("Solo"));
+        assert_eq!(text(&s, 2), None);
+        assert_eq!(s.editor.cursor.beat, 2);
+        // Without going into the box again, it's for the cursor's beat.
+        s.act("text", 0, "Here");
+        assert_eq!(text(&s, 2).as_deref(), Some("Here"));
+        // Left with nothing typed, it's forgotten.
+        s.act("typing", 0, "text");
+        s.stop_typing("text");
+        s.editor.left();
+        s.act("text", 0, "There");
+        assert_eq!(text(&s, 1).as_deref(), Some("There"));
+        // The song it was typed for gone: nowhere.
+        s.act("typing", 0, "marker");
+        s.new_document();
+        s.act("marker", 0, "Verse");
+        assert_eq!(s.editor.doc.measures[0].marker, None);
+        assert!(!s.editor.dirty);
+    }
+
+    #[test]
+    fn a_mute_leaves_the_playing_be() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TABBY_HOME", dir.path());
+        let mut s = Session::new(Settings::default());
+        s.editor.digit(5);
+        s.refresh();
+        let (perf, before) = (s.perf.clone(), s.perf_generation);
+        s.act("mute", 0, "");
+        s.refresh();
+        assert!(s.perf_generation > before && s.perf == perf);
+        s.editor.digit(7);
+        s.refresh();
+        assert!(s.perf != perf);
     }
 
     #[test]

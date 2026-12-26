@@ -377,6 +377,20 @@ impl Note {
             fx: NoteFx::default(),
         }
     }
+
+    /// Puts it at another fret, with what goes with it (a grace note, a
+    /// trill) as far away as it was.
+    pub fn set_fret(&mut self, fret: u8) {
+        let by = fret as i32 - self.fret as i32;
+        let moved = |f: u8| (f as i32 + by).clamp(0, 127) as u8;
+        self.fret = fret;
+        if let Some(g) = &mut self.fx.grace {
+            g.fret = moved(g.fret);
+        }
+        if let Some(t) = &mut self.fx.trill {
+            t.0 = moved(t.0);
+        }
+    }
 }
 
 /// A strum across a chord.
@@ -763,6 +777,44 @@ pub fn extension(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Windows-1252's characters 128 to 159 (curly quotes, dashes, the euro):
+/// the rest of it is Latin-1.
+const CP1252: [char; 32] = [
+    '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{8D}', '\u{017D}', '\u{8F}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{017E}', '\u{0178}',
+];
+
+/// A character of the 8-bit text these programs write (Windows-1252).
+pub(crate) fn from_1252(b: u8) -> char {
+    match b {
+        128..=159 => CP1252[b as usize - 128],
+        b => b as char,
+    }
+}
+
+/// A character in Windows-1252, if it has it.
+pub(crate) fn to_1252(c: char) -> Option<u8> {
+    if let Some(i) = CP1252.iter().position(|&x| x == c) {
+        return Some(128 + i as u8);
+    }
+    u8::try_from(c as u32).ok()
+}
+
+/// Puts tempo changes on bars, each (its bar, how far into it from 0 to 1,
+/// beats a minute), in order: a bar has one tempo, from its start, so a
+/// change in its second half waits for the next. Of several, the last
+/// stands: the bars after are played at it.
+pub(crate) fn place_tempos(measures: &mut [MeasureHead], changes: &[(usize, f64, f64)]) {
+    for &(bar, at, bpm) in changes {
+        let bar = bar + (at >= 0.5) as usize;
+        if let Some(m) = measures.get_mut(bar).filter(|_| bpm > 0.0) {
+            m.tempo = Some(bpm);
+        }
+    }
+}
+
 impl Default for Document {
     fn default() -> Self {
         Document::new()
@@ -804,7 +856,8 @@ impl Document {
             self.measures.first().map_or((4, 4), |m| m.sig)
         };
         let mut head = MeasureHead::new(sig);
-        if let Some(prev) = i.checked_sub(1).and_then(|p| self.measures.get(p)) {
+        // (Before the first bar: like the first.)
+        if let Some(prev) = self.measures.get(i.saturating_sub(1)) {
             head.key = prev.key;
             head.minor = prev.minor;
             head.swing = prev.swing;
@@ -816,12 +869,17 @@ impl Document {
         }
     }
 
-    /// Takes bar `i` out of every track.
+    /// Takes bar `i` out of every track. A tempo change there passes to the
+    /// bar after it, so the bars left keep their tempo.
     pub fn remove_measure(&mut self, i: usize) {
         if i >= self.measures.len() {
             return;
         }
-        self.measures.remove(i);
+        let gone = self.measures.remove(i);
+        if let (Some(t), Some(next)) = (gone.tempo, self.measures.get_mut(i)) {
+            next.tempo.get_or_insert(t);
+        }
+        self.tempo_first();
         for t in &mut self.tracks {
             if i < t.bars.len() {
                 t.bars.remove(i);
@@ -840,6 +898,13 @@ impl Document {
         self.tracks.len() - 1
     }
 
+    /// The song's tempo is its first bar's: a change there is the tempo.
+    fn tempo_first(&mut self) {
+        if let Some(t) = self.measures.first_mut().and_then(|m| m.tempo.take()) {
+            self.tempo = t;
+        }
+    }
+
     /// The tempo at the start of bar `i`.
     pub fn tempo_at(&self, i: usize) -> f64 {
         self.measures[..=i.min(self.measures.len().saturating_sub(1))]
@@ -852,8 +917,10 @@ impl Document {
     /// Puts things right after reading or editing: every track has a bar
     /// for each of the song's, every bar a first voice, every voice of a
     /// bar that is short of the time signature is filled out with rests
-    /// (empty voices beyond the first are left empty), notes on strings
-    /// the track has, at most one note to a string, in string order.
+    /// (empty voices beyond the first are left empty), and loses rests at
+    /// its end past the time signature (a whole rest standing for an empty
+    /// bar of 3/4, say); notes on strings the track has, at most one note
+    /// to a string, in string order; a tempo on the first bar is the song's.
     pub fn normalize(&mut self) {
         if self.measures.is_empty() {
             self.measures.push(MeasureHead::new((4, 4)));
@@ -861,6 +928,7 @@ impl Document {
         if self.tracks.is_empty() {
             self.tracks.push(Track::guitar("Guitar"));
         }
+        self.tempo_first();
         if !(1.0..=1000.0).contains(&self.tempo) {
             self.tempo = 120.0;
         }
@@ -891,8 +959,12 @@ impl Document {
                         b.notes.sort_by_key(|n| n.string);
                         b.notes.dedup_by_key(|n| n.string);
                     }
-                    let have: u32 = voice.iter().map(|b| b.dur.ticks()).sum();
-                    if (v == 0 || !voice.is_empty()) && have < head.ticks() {
+                    let some = !voice.is_empty();
+                    let mut have: u32 = voice.iter().map(|b| b.dur.ticks()).sum();
+                    while have > head.ticks() && voice.last().is_some_and(Beat::is_rest) {
+                        have -= voice.pop().map_or(0, |b| b.dur.ticks());
+                    }
+                    if (v == 0 || some) && have < head.ticks() {
                         voice.extend(
                             Duration::fill(head.ticks() - have)
                                 .into_iter()
@@ -1038,5 +1110,74 @@ mod tests {
         assert_eq!(b.semitones_at(0.0), 0.0);
         assert_eq!(b.semitones_at(1.0), 2.0);
         assert!((b.semitones_at(0.125) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn normalize_takes_off_rests_past_the_bar() {
+        // A whole rest standing for an empty bar of 3/4; a full bar with a
+        // rest after it. What is played stays, however long.
+        let mut d = Document::new();
+        d.measures[0].sig = (3, 4);
+        d.measures[1].tempo = Some(90.0);
+        d.measures[0].tempo = Some(80.0);
+        let half = |notes: Vec<Note>| Beat {
+            dur: Duration::new(2),
+            notes,
+            ..Default::default()
+        };
+        let n = || vec![Note::new(0, 3)];
+        d.tracks[0].bars[0].voices[0] = vec![Beat::rest(Duration::new(1))];
+        d.tracks[0].bars[1].voices[0] = vec![half(n()), half(n()), half(vec![])];
+        d.tracks[0].bars[2].voices[0] = vec![half(n()), half(n()), half(n())];
+        d.normalize();
+        let b = &d.tracks[0].bars;
+        assert_eq!(b[0].voices[0], vec![Beat::rest(Duration::new(2).dotted(1))]);
+        assert_eq!(b[1].voices[0].len(), 2);
+        assert_eq!(b[2].voices[0].len(), 3);
+        // The first bar's tempo is the song's.
+        assert_eq!((d.tempo, d.measures[0].tempo), (80.0, None));
+    }
+
+    #[test]
+    fn bars_added_and_taken_out_keep_key_and_tempo() {
+        let mut d = Document::new();
+        d.measures[0].key = 2;
+        d.measures[0].minor = true;
+        d.insert_measure(0);
+        assert_eq!((d.measures[0].key, d.measures[0].minor), (2, true));
+        d.measures[2].tempo = Some(90.0);
+        d.measures[5].tempo = Some(70.0);
+        d.remove_measure(2);
+        assert_eq!((d.tempo_at(1), d.tempo_at(2)), (120.0, 90.0));
+        assert_eq!(d.measures[4].tempo, Some(70.0));
+        d.remove_measure(0);
+        d.remove_measure(0);
+        assert_eq!((d.tempo, d.measures[0].tempo), (90.0, None));
+    }
+
+    #[test]
+    fn tempo_changes_go_to_the_nearest_bar() {
+        let mut d = Document::new();
+        place_tempos(
+            &mut d.measures,
+            &[
+                (0, 0.75, 60.0),
+                (2, 0.0, 100.0),
+                (2, 0.25, 90.0),
+                (7, 0.9, 50.0),
+            ],
+        );
+        let t: Vec<Option<f64>> = d.measures.iter().map(|m| m.tempo).collect();
+        assert_eq!(t[..3], [None, Some(60.0), Some(90.0)]);
+        assert_eq!(t[3..], [None; 5]);
+    }
+
+    #[test]
+    fn windows_text() {
+        assert_eq!(from_1252(0x92), '\u{2019}');
+        for b in 0..=255u8 {
+            assert_eq!(to_1252(from_1252(b)), Some(b));
+        }
+        assert_eq!(to_1252('\u{4E00}'), None);
     }
 }

@@ -502,14 +502,16 @@ pub fn layout(
         };
         // On this row, or whole on the next.
         let here = fixed_of(m, cur.is_empty()) + beats;
-        if cur.is_empty() || used + here <= avail {
+        if used + here <= avail {
             cur.push(whole);
             used += here;
             continue;
         }
         let alone = fixed_of(m, true) + beats;
         if alone <= avail || n < 2 {
-            rows_of.push(std::mem::take(&mut cur));
+            if !cur.is_empty() {
+                rows_of.push(std::mem::take(&mut cur));
+            }
             cur.push(whole);
             used = alone;
             continue;
@@ -1314,12 +1316,23 @@ pub fn hit(l: &Layout, x: f32, y: f32, voice: usize) -> Option<(usize, usize, us
         let s = ((tab_bottom - local) / st.gap).round();
         s.clamp(0.0, l.strings as f32 - 1.0) as u8
     });
-    let beats = row.beats.iter().filter(|b| b.voice == voice);
-    let b = beats
+    // The bar there (or the row's nearest), then the voice's beat in it: a
+    // voice with nothing in this bar starts at its beginning.
+    let off = |at: f32, w: f32| (at - x).max(x - at - w).max(0.0);
+    let bar = row
+        .bars
+        .iter()
+        .min_by(|a, b| off(a.x, a.w).total_cmp(&off(b.x, b.w)))?;
+    let beats = row
+        .beats
+        .iter()
+        .filter(|b| b.voice == voice && b.measure == bar.measure);
+    let beat = beats
         .clone()
         .find(|b| x >= b.x && x < b.x + b.w)
-        .or_else(|| beats.min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs())))?;
-    Some((b.measure, b.voice, b.beat, s))
+        .or_else(|| beats.min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs())))
+        .map_or(0, |b| b.beat);
+    Some((bar.measure, voice, beat, s))
 }
 
 /// Where the cursor's beat is drawn: (row index, x, w), if it is laid out.
@@ -1394,6 +1407,50 @@ mod tests {
         assert_eq!(bend_label(100), "full");
         assert_eq!(bend_label(50), "½");
         assert_eq!(bend_label(150), "1½");
+    }
+
+    #[test]
+    fn a_long_first_bar_wraps_too() {
+        let mut d = Document::new();
+        d.tracks[0].bars[0].voices[0] = (0..64)
+            .map(|i| Beat {
+                dur: Duration::new(64),
+                notes: vec![DNote::new((i % 6) as u8, 12)],
+                ..Default::default()
+            })
+            .collect();
+        let width = 500.0;
+        let l = layout(&d, 0, width, Style::default(), None);
+        assert!(l.rows.iter().all(|r| !r.bars.is_empty()));
+        for r in &l.rows {
+            let end = r.bars.last().map(|b| b.x + b.w).unwrap();
+            assert!(end <= width, "{end}");
+        }
+        assert!(l.rows[1].bars[0].cont_in);
+    }
+
+    #[test]
+    fn a_tap_stays_in_its_bar() {
+        // Two voices, the second only in the second bar: a tap on another
+        // bar goes to that bar's start in the second voice, not across.
+        let mut d = Document::new();
+        let beat = Beat {
+            dur: Duration::new(4),
+            notes: vec![DNote::new(0, 1)],
+            ..Default::default()
+        };
+        d.tracks[0].bars[1].voices.resize(2, Vec::new());
+        d.tracks[0].bars[1].voices[1] = vec![beat; 4];
+        let l = layout(&d, 0, 1200.0, Style::default(), None);
+        let r = &l.rows[0];
+        let y = r.y + l.style.above;
+        for b in &r.bars {
+            let at = hit(&l, b.x + b.w * 0.6, y, 1).unwrap();
+            assert_eq!((at.0, at.1), (b.measure, 1));
+            assert_eq!(at.2 > 0, b.measure == 1);
+        }
+        // Beside the bars: the nearest one.
+        assert_eq!(hit(&l, 0.0, y, 0).map(|h| h.0), Some(0));
     }
 
     #[test]

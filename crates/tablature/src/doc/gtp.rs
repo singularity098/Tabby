@@ -43,7 +43,11 @@ impl<'a> R<'a> {
 
     /// A string `len` bytes long, Latin-1.
     fn text(&mut self, len: usize) -> Result<String> {
-        Ok(self.take(len)?.iter().map(|&c| c as char).collect())
+        Ok(self
+            .take(len)?
+            .iter()
+            .map(|&c| super::from_1252(c))
+            .collect())
     }
 
     /// A byte with the length, then the text.
@@ -58,7 +62,10 @@ impl<'a> R<'a> {
         let size = (self.u8()? as usize).saturating_sub(1);
         let len = self.u8()? as usize;
         let b = self.take(size)?;
-        Ok(b[..len.min(size)].iter().map(|&c| c as char).collect())
+        Ok(b[..len.min(size)]
+            .iter()
+            .map(|&c| super::from_1252(c))
+            .collect())
     }
 }
 

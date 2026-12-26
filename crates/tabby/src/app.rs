@@ -10,7 +10,8 @@ use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tabby_core::files::{self, Kind};
 use tabby_core::layout::{self, Layout, Style};
-use tabby_core::settings::Settings;
+use tabby_core::original::Original;
+use tabby_core::settings::{LastSong, Settings};
 use tabby_core::tablature::doc::{self as tdoc, Duration, DYNAMICS};
 use tabby_core::{Editor, Effect, NoteRef, Session, GM_PROGRAMS, TUNINGS};
 
@@ -198,8 +199,34 @@ use tabby_core::view::{
 thread_local! {
     /// The app, for work finished on other threads.
     static APP: RefCell<Weak<RefCell<App>>> = const { RefCell::new(Weak::new()) };
-    /// Files dropped on the window, to open on the next tick.
+    /// Files dropped on the window (or handed over by a later start), to
+    /// open on the next tick.
     static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Opens files from outside once the app is free (it may be busy now, with
+/// a dialog open).
+pub(crate) fn open_soon(paths: Vec<PathBuf>) {
+    DROPPED.with(|d| d.borrow_mut().extend(paths));
+}
+
+/// A press anywhere leaves the box being typed in (one in the box itself
+/// goes back into it), so what was typed is there for the button pressed:
+/// Save, say.
+fn leave_typing(ui: &MainWindow) {
+    if !ui.global::<Edit>().get_typing_in().is_empty() {
+        ui.invoke_focus_tab();
+    }
+}
+
+/// A file to import: which tune of it, and (reopening the last song) where
+/// the cursor goes.
+type ImportJob = (PathBuf, Option<u32>, Option<LastSong>);
+
+/// An import finished, on its own thread.
+struct Imported {
+    job: ImportJob,
+    result: Result<(tdoc::Document, Option<Original>), String>,
 }
 
 /// What a layout was made for (see [`App::relayout`]).
@@ -236,7 +263,6 @@ pub struct App {
     fret: Option<tabby_core::fretboard::Board>,
     toast_until: Option<Instant>,
     timer: slint::Timer,
-    busy: bool,
     reveal: i32,
     last_cursor: (usize, usize, usize, usize),
     fullscreen: bool,
@@ -260,8 +286,14 @@ pub struct App {
     wait_gen: u64,
     wait_tx: std::sync::mpsc::Sender<u64>,
     wait_rx: std::sync::mpsc::Receiver<u64>,
-    /// The file importing in the background (its row shows a spinner).
+    /// The file importing in the background (its row shows a spinner), and
+    /// the song open when that began, with its changes.
     importing: Option<PathBuf>,
+    import_over: (u64, u64),
+    /// One chosen since: imported next, in its place.
+    import_next: Option<ImportJob>,
+    import_tx: std::sync::mpsc::Sender<Imported>,
+    import_rx: std::sync::mpsc::Receiver<Imported>,
 }
 
 /// The window's size last time, if it's a size to open at.
@@ -285,6 +317,7 @@ impl App {
         let fullscreen = opts.fullscreen.unwrap_or(settings.fullscreen);
         let (search_tx, search_rx) = std::sync::mpsc::channel();
         let (wait_tx, wait_rx) = std::sync::mpsc::channel();
+        let (import_tx, import_rx) = std::sync::mpsc::channel();
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
             s: Session::new(settings),
@@ -300,7 +333,6 @@ impl App {
             fret: None,
             toast_until: None,
             timer: slint::Timer::default(),
-            busy: false,
             reveal: 0,
             last_cursor: (usize::MAX, 0, 0, 0),
             fullscreen,
@@ -318,6 +350,10 @@ impl App {
             wait_tx,
             wait_rx,
             importing: None,
+            import_over: (0, 0),
+            import_next: None,
+            import_tx,
+            import_rx,
         }));
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
         Self::wire(&app, ui);
@@ -373,7 +409,7 @@ impl App {
         // Files dropped on the window open as if opened from outside (on
         // the next tick: the app may be busy as the event comes).
         {
-            use slint::winit_030::winit::event::{ElementState, WindowEvent};
+            use slint::winit_030::winit::event::{ElementState, TouchPhase, WindowEvent};
             use slint::winit_030::{EventResult, WinitWindowAccessor};
             let weak = ui.as_weak();
             ui.window().on_winit_window_event(move |w, e| {
@@ -383,23 +419,29 @@ impl App {
                     // them): the file browser then opens with a tap, as
                     // on a phone, and with a double-click again once the
                     // mouse is back. Set before Slint sees the touch.
-                    WindowEvent::Touch(_) => {
+                    WindowEvent::Touch(t) => {
                         if let Some(ui) = weak.upgrade() {
                             ui.global::<Theme>().set_finger(true);
+                            if t.phase == TouchPhase::Started {
+                                leave_typing(&ui);
+                            }
                         }
                     }
                     WindowEvent::MouseInput {
                         state: ElementState::Pressed,
                         ..
+                    } => {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.global::<Theme>().set_finger(false);
+                            leave_typing(&ui);
+                        }
                     }
-                    | WindowEvent::MouseWheel { .. } => {
+                    WindowEvent::MouseWheel { .. } => {
                         if let Some(ui) = weak.upgrade() {
                             ui.global::<Theme>().set_finger(false);
                         }
                     }
-                    WindowEvent::DroppedFile(p) => {
-                        DROPPED.with(|d| d.borrow_mut().push(p.clone()));
-                    }
+                    WindowEvent::DroppedFile(p) => open_soon(vec![p.clone()]),
                     // Maximised or restored however it happened (the window
                     // manager too: dragging a maximised window's title bar
                     // restores it), so the restore button and the resize
@@ -426,12 +468,15 @@ impl App {
         let weak = Rc::downgrade(&app);
         ui.window().on_close_requested(move || {
             if let Some(app) = weak.upgrade() {
-                if let Ok(mut a) = app.try_borrow_mut() {
-                    if !a.confirm_discard() {
-                        return slint::CloseRequestResponse::KeepWindowShown;
-                    }
-                    a.remember_window();
+                // (Busy: a dialog is open, to be answered first.)
+                let Ok(mut a) = app.try_borrow_mut() else {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                };
+                if !a.confirm_discard() {
+                    a.sync();
+                    return slint::CloseRequestResponse::KeepWindowShown;
                 }
+                a.remember_window();
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -566,11 +611,24 @@ impl App {
             .s
             .editor
             .set_duration(b as u8));
-        on!(app, e, on_toggle_dot, |a, d: i32| if d == 2 {
-            a.s.editor.toggle_double_dot()
-        } else {
-            a.s.editor.toggle_dot()
-        });
+        on!(app, e, on_set_dots, |a, d: i32| a
+            .s
+            .editor
+            .set_dots(d.clamp(0, 2) as u8));
+        {
+            let ui = ui.as_weak();
+            e.on_leave_field(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_focus_tab();
+                }
+            });
+        }
+        on!(app, e, on_typing, |a, field: SharedString| a
+            .s
+            .start_typing(&field));
+        on!(app, e, on_left_typing, |a, field: SharedString| a
+            .s
+            .stop_typing(&field));
         on!(app, e, on_set_tuplet, |a, n: i32| a
             .s
             .editor
@@ -588,18 +646,14 @@ impl App {
                 a.s.editor.toggle(fx)
             }
         );
-        on!(app, e, on_set_text, |a, t: SharedString| a
-            .s
-            .editor
-            .set_text(&t));
+        on!(app, e, on_set_text, |a, t: SharedString| {
+            a.s.typed("text", |s| s.editor.set_text(&t));
+        });
         on!(app, e, on_set_voice, |a, v: i32| a
             .s
             .editor
             .set_voice(v as usize));
-        on!(app, e, on_transpose, |a, d: i32| {
-            a.s.editor.transpose(d);
-            a.s.audition();
-        });
+        on!(app, e, on_transpose, |a, d: i32| a.transpose(d));
         on!(app, e, on_move_string, |a, up: bool| a
             .s
             .editor
@@ -611,8 +665,10 @@ impl App {
             a.toast("Copied", false);
         });
         on!(app, e, on_cut, |a| a.s.editor.cut());
-        on!(app, e, on_paste, |a| a.s.editor.paste());
-        on!(app, e, on_delete_beat, |a| a.s.editor.delete_beat());
+        on!(app, e, on_paste, |a| a.paste());
+        on!(app, e, on_delete_beat, |a| if !a.s.editor.delete_picked() {
+            a.s.editor.delete_beat()
+        });
         on!(app, e, on_insert_beat, |a| a.s.editor.insert_beat());
         on!(app, e, on_set_signature, |a, i: i32| {
             let sig = a
@@ -623,17 +679,8 @@ impl App {
             a.s.editor.set_signature(sig);
         });
         on!(app, e, on_set_tempo, |a, t: SharedString| {
-            let t = t
-                .trim()
-                .trim_start_matches('♩')
-                .trim_start_matches('=')
-                .trim();
-            if t.is_empty() {
-                a.s.editor.set_tempo(None);
-            } else if let Ok(b) = t.parse::<f64>() {
-                a.s.editor.set_tempo(Some(b));
-            } else {
-                a.toast("A tempo is a number of beats a minute", true);
+            if let Some(Err(e)) = a.s.typed("tempo", |s| s.editor.type_tempo(&t)) {
+                a.toast(&e, true);
             }
         });
         on!(app, e, on_toggle_repeat_open, |a| a
@@ -646,12 +693,13 @@ impl App {
             .set_repeat(n.clamp(0, 32) as u8));
         on!(app, e, on_set_endings, |a, t: SharedString| {
             let bits = tabby_core::actions::parse_endings(&t);
-            a.s.editor.with_measures(move |m| m.endings = bits);
+            a.s.typed("endings", |s| {
+                s.editor.with_measures(move |m| m.endings = bits)
+            });
         });
-        on!(app, e, on_set_marker, |a, t: SharedString| a
-            .s
-            .editor
-            .set_marker(&t));
+        on!(app, e, on_set_marker, |a, t: SharedString| {
+            a.s.typed("marker", |s| s.editor.set_marker(&t));
+        });
         on!(app, e, on_set_key, |a, i: i32| a
             .s
             .editor
@@ -729,11 +777,7 @@ impl App {
             .editor
             .move_track(i as usize, up));
         on!(app, t, on_rename, |a, name: SharedString| {
-            let i = a.s.editor.cursor.track;
-            let name = name.trim().to_string();
-            if !name.is_empty() && name != a.s.editor.doc.tracks[i].name {
-                a.s.editor.with_track(i, |t| t.name = name);
-            }
+            a.s.typed("rename", |s| s.act("rename", 0, &name));
         });
         on!(app, t, on_set_program, |a, p: i32| {
             let i = a.s.editor.cursor.track;
@@ -861,7 +905,9 @@ impl App {
             app,
             f,
             on_set_info,
-            |a, field: SharedString, value: SharedString| a.s.editor.set_info(&field, &value)
+            |a, field: SharedString, value: SharedString| {
+                a.s.typed(&field, |s| s.editor.set_info(&field, &value));
+            }
         );
 
         let about = ui.global::<About>();
@@ -923,15 +969,7 @@ impl App {
             a.s.settings.reopen_last = !a.s.settings.reopen_last;
             a.s.settings.save();
         });
-        on!(app, pr, on_tab_size_step, |a, d: i32| {
-            let i = TAB_SIZES
-                .iter()
-                .position(|&z| (z - a.s.settings.tab_scale).abs() < 0.01)
-                .unwrap_or(2) as i32;
-            a.s.settings.tab_scale =
-                TAB_SIZES[(i + d).clamp(0, TAB_SIZES.len() as i32 - 1) as usize];
-            a.s.settings.save();
-        });
+        on!(app, pr, on_tab_size_step, |a, d: i32| a.zoom_tab(d));
         on!(app, pr, on_zoom_step, |a, d: i32| a.zoom_by(d));
         on!(app, pr, on_toggle_single_instance, |a| {
             a.s.settings.single_instance = !a.s.settings.single_instance;
@@ -1270,7 +1308,8 @@ impl App {
     }
 
     fn start_dir(&self) -> Option<PathBuf> {
-        self.s.settings.last_dir.clone().or_else(files::home)
+        let last = self.s.settings.last_dir.clone();
+        last.filter(|d| d.is_dir()).or_else(files::home)
     }
 
     fn open_dialog(&mut self, import: bool) {
@@ -1307,7 +1346,7 @@ impl App {
     /// Open dialog, a drop, the recent files), the browser going to its
     /// folder with it selected, to show the files beside it.
     pub(crate) fn open_external(&mut self, p: &Path) {
-        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let p = files::absolute(p);
         self.reveal_in_browser(&p);
         self.open_path(&p);
         // (Marking the file now open.)
@@ -1353,18 +1392,24 @@ impl App {
                     self.browser_go(Some(p.to_path_buf()));
                     self.toast(
                         &format!(
-                            "{} holds {} tunes: double-click one in the file browser to import it",
+                            "{} holds {} tunes: {} one in the file browser to import it",
                             p.file_name()
                                 .map(|n| n.to_string_lossy())
                                 .unwrap_or_default(),
-                            tunes.len()
+                            tunes.len(),
+                            if self.s.settings.single_click {
+                                "click"
+                            } else {
+                                "double-click"
+                            }
                         ),
                         false,
                     );
                 }
                 Ok(tunes) => {
                     if self.confirm_discard() {
-                        self.import(p.to_path_buf(), tunes.first().and_then(|t| t.sub));
+                        let sub = tunes.first().and_then(|t| t.sub);
+                        self.import((p.to_path_buf(), sub, None));
                     }
                 }
                 Err(e) => self.toast(&e.to_string(), true),
@@ -1390,9 +1435,9 @@ impl App {
     /// Brings back the song open last time (at start-up): a tab file
     /// opened, the cursor on its bar, or a chiptune imported again (in the
     /// background).
-    fn reopen(&mut self, last: tabby_core::settings::LastSong) {
+    fn reopen(&mut self, last: LastSong) {
         if files::kind(&last.path) == Kind::Import {
-            self.import(last.path, last.sub);
+            self.import((last.path.clone(), last.sub, Some(last)));
             return;
         }
         match self.s.open(&last.path) {
@@ -1407,14 +1452,10 @@ impl App {
     }
 
     /// Imports in the background (a chiptune is played through to find
-    /// its notes, which takes a moment).
-    fn import(&mut self, p: PathBuf, sub: Option<u32>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.importing = Some(p.clone());
-        self.filter_browser();
+    /// its notes, which takes a moment). While another is importing, this
+    /// one waits for it and takes its place.
+    fn import(&mut self, job: ImportJob) {
+        let p = job.0.clone();
         self.toast(
             &format!(
                 "Importing {}…",
@@ -1425,45 +1466,92 @@ impl App {
             false,
         );
         self.toast_until = None;
+        self.import_over = (self.s.song, self.s.editor.generation);
+        if self.importing.replace(p).is_some() {
+            self.import_next = Some(job);
+            self.filter_browser();
+            return;
+        }
+        self.filter_browser();
+        let tx = self.import_tx.clone();
         std::thread::spawn(move || {
-            let result = files::import_with_original(&p, sub).map_err(|e| e.to_string());
-            let _ = slint::invoke_from_event_loop(move || {
-                let app = APP.with(|a| a.borrow().upgrade());
-                let Some(app) = app else { return };
-                let Ok(mut a) = app.try_borrow_mut() else {
-                    return;
-                };
-                a.busy = false;
-                a.importing = None;
-                match result {
-                    Ok((doc, original)) => {
-                        // Unchanged, it's not worth asking to save.
-                        a.s.imported(doc, original, &p, sub);
-                        a.s.editor.cursor = tabby_core::Cursor::default();
-                        a.s.settings.add_recent(&p);
-                        a.s.settings.save();
-                        a.s.stop();
-                        a.s.refresh();
-                        let n = a.s.editor.doc.tracks.len();
-                        a.toast(
-                            &format!("Imported {n} track{} as tab", if n == 1 { "" } else { "s" }),
-                            false,
-                        );
-                    }
-                    Err(e) => a.toast(&e, true),
-                }
-                // The tune imported marked in the browser.
-                a.filter_browser();
-                a.sync();
-            });
+            let result = files::import_with_original(&job.0, job.1).map_err(|e| e.to_string());
+            let _ = tx.send(Imported { job, result });
         });
     }
 
+    /// An import finished in the background: its song opened (on a tick),
+    /// unless something else was opened since.
+    fn take_import(&mut self) {
+        let Ok(Imported { job, result }) = self.import_rx.try_recv() else {
+            return;
+        };
+        self.importing = None;
+        let (song, generation) = self.import_over;
+        let wanted = song == self.s.song;
+        if let Some(next) = self.import_next.take().filter(|_| wanted) {
+            self.import(next);
+            self.import_over = (song, generation);
+            return;
+        }
+        if self.ui().get_toast().starts_with("Importing ") {
+            self.ui().set_toast(SharedString::new());
+        }
+        let (p, sub, last) = job;
+        // (Changed since it was asked about: asked again.)
+        let changed = generation != self.s.editor.generation;
+        if wanted && (result.is_err() || !changed || self.confirm_discard()) {
+            match result {
+                Ok((doc, original)) => {
+                    // Unchanged, it's not worth asking to save.
+                    self.s.imported(doc, original, &p, sub);
+                    self.s.editor.cursor = tabby_core::Cursor::default();
+                    if let Some(last) = last {
+                        self.s.restore_place(&last);
+                    }
+                    self.s.settings.add_recent(&p);
+                    self.s.settings.save();
+                    self.s.stop();
+                    self.s.refresh();
+                    let n = self.s.editor.doc.tracks.len();
+                    self.toast(
+                        &format!("Imported {n} track{} as tab", if n == 1 { "" } else { "s" }),
+                        false,
+                    );
+                }
+                Err(e) => self.toast(&e, true),
+            }
+        }
+        // The tune imported marked in the browser.
+        self.filter_browser();
+        self.sync();
+    }
+
     fn save(&mut self) {
+        // (Nowhere to save to yet, or a format Tabby can't write.)
+        if self.s.path.is_none() {
+            self.save_as();
+            return;
+        }
         match self.s.save() {
             Ok(()) => self.toast("Saved", false),
-            Err(_) => self.save_as(),
+            Err(e) => self.toast(&e.to_string(), true),
         }
+    }
+
+    /// Whether to write over a file the Save dialog didn't ask about (the
+    /// extension was added after it).
+    fn confirm_replace(&self, p: &Path) -> bool {
+        let name = p.file_name().map(|n| n.to_string_lossy());
+        let r = rfd::MessageDialog::new()
+            .set_title("Tabby")
+            .set_description(format!(
+                "{} is already there. Replace it?",
+                name.unwrap_or_default()
+            ))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        r == rfd::MessageDialogResult::Yes
     }
 
     fn save_as(&mut self) {
@@ -1493,6 +1581,11 @@ impl App {
                     ),
                     Err(e) => self.toast(&e.to_string(), true),
                 }
+                return;
+            }
+            let chosen = p;
+            let p = files::with_extension(&chosen);
+            if p != chosen && p.exists() && !self.confirm_replace(&p) {
                 return;
             }
             match self.s.save_as(&p) {
@@ -1534,7 +1627,7 @@ impl App {
             st.show_tab || !st.show_staff,
         );
         let bytes = tabby_core::print::pdf(&sheets, &e.doc.info.title);
-        std::fs::write(p, bytes)
+        files::write_whole(p, &bytes)
             .map_err(|err| anyhow::anyhow!("can't write {}: {err}", p.display()))
     }
 
@@ -1542,7 +1635,21 @@ impl App {
     fn print(&mut self) {
         let dir = std::env::temp_dir().join("tabby-print");
         let _ = std::fs::create_dir_all(&dir);
-        let p = dir.join(self.s.suggested_name("pdf"));
+        // (Only plain characters: Windows' shell, which opens it, takes
+        // some of the others for its own.)
+        let name: String = self
+            .s
+            .suggested_name("pdf")
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || " -_.".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let p = dir.join(name);
         if let Err(e) = self.write_pdf(&p) {
             self.toast(&e.to_string(), true);
             return;
@@ -2048,7 +2155,7 @@ impl App {
             // One of a file's tunes: imported, unless it is the one open
             // (unchanged). Unchanged, the song open isn't asked about.
             if (self.s.editor.dirty || !self.s.is_tune(&e.path, sub)) && self.confirm_discard() {
-                self.import(e.path, sub);
+                self.import((e.path, sub, None));
             }
         } else {
             // (Which asks about changes, unless it only goes into a file
@@ -2143,6 +2250,21 @@ impl App {
         self.s.play_pause();
     }
 
+    /// Raises or lowers the notes, heard (or says why it can't).
+    fn transpose(&mut self, d: i32) {
+        if self.s.editor.transpose(d) {
+            self.s.audition();
+        } else {
+            self.toast(tabby_core::actions::OFF_THE_NECK, true);
+        }
+    }
+
+    fn paste(&mut self) {
+        if let Err(e) = self.s.editor.paste() {
+            self.toast(&e, true);
+        }
+    }
+
     /// A key on the tab; whether it was taken.
     fn key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         let Some(c) = text.chars().next() else {
@@ -2174,8 +2296,7 @@ impl App {
             if ctrl {
                 e.move_string(true);
             } else if alt {
-                e.transpose(1);
-                typed = true;
+                self.transpose(1);
             } else {
                 e.up();
             }
@@ -2183,8 +2304,7 @@ impl App {
             if ctrl {
                 e.move_string(false);
             } else if alt {
-                e.transpose(-1);
-                typed = true;
+                self.transpose(-1);
             } else {
                 e.down();
             }
@@ -2231,7 +2351,7 @@ impl App {
                 'y' => e.redo(),
                 'c' => e.copy(),
                 'x' => e.cut(),
-                'v' => e.paste(),
+                'v' => self.paste(),
                 'a' => {
                     let last = e.doc.measures.len() - 1;
                     e.selection = Some((0, last));
@@ -2623,11 +2743,7 @@ impl App {
                 .position(|s| *s == head.sig)
                 .map_or(-1, |i| i as i32),
         );
-        g.set_tempo(ss(match (a, head.tempo) {
-            (0, _) => format!("{}", e.doc.tempo.round()),
-            (_, Some(t)) => format!("{}", t.round()),
-            _ => String::new(),
-        }));
+        g.set_tempo(ss(e.tempo_text(a).unwrap_or_default()));
         let (ra, rb) = e.repeat_range().unwrap_or((a, b));
         g.set_repeat_open(e.doc.measures[ra].repeat_open);
         g.set_repeat_times(e.doc.measures[rb].repeat_close as i32 + 1);
@@ -2821,10 +2937,12 @@ impl App {
     fn tick(&mut self) {
         self.take_search_results();
         self.wait_tick();
+        self.take_import();
         let dropped: Vec<PathBuf> = DROPPED.with(|d| d.borrow_mut().drain(..).collect());
         // (Several at once: the first; one song is open at a time.)
         if let Some(p) = dropped.first() {
             self.open_external(p);
+            self.sync();
         }
         if let Some(t) = self.toast_until {
             if Instant::now() >= t {

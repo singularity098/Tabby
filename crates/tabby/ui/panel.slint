@@ -3,7 +3,7 @@ import { ScrollView } from "scrollview.slint";
 // card. (The note, beat and bar are edited from the bar under the tracks.)
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { IconButton, Toggle, Chip, SectionTitle, Stepper, TextField, Scrubber, Dropdown, ToolButton, Tip } from "widgets.slint";
+import { IconButton, Toggle, Chip, SectionTitle, Stepper, Field, Scrubber, Dropdown, ToolButton, Tip } from "widgets.slint";
 import { Edit, Tracks, Files } from "state.slint";
 
 component Card inherits Rectangle {
@@ -27,20 +27,6 @@ component Label inherits Text {
     vertical-alignment: center;
 }
 
-// A text box that hands its text over on Enter or when it loses focus.
-component Field inherits TextField {
-    in property <string> value;
-    callback commit(string);
-    clearable: false;
-    height: 34px;
-    text: root.value;
-    changed value => { self.text = root.value; }
-    accepted(t) => { root.commit(t); }
-    changed has-focus => {
-        if !self.has-focus && self.text != root.value { root.commit(self.text); }
-    }
-}
-
 export component SidePanel inherits Rectangle {
     callback done();
     ScrollView {
@@ -55,6 +41,7 @@ export component SidePanel inherits Rectangle {
                     spacing: 6px;
                     Label { text: "Name"; width: 52px; }
                     Field {
+                        field: "rename";
                         value: Tracks.name;
                         commit(t) => { Tracks.rename(t); }
                     }
@@ -150,12 +137,12 @@ export component SidePanel inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     Label { text: "Title"; width: 52px; }
-                    Field { value: Files.title; commit(t) => { Files.set-info("title", t); } }
+                    Field { field: "title"; value: Files.title; commit(t) => { Files.set-info("title", t); } }
                 }
                 HorizontalLayout {
                     spacing: 6px;
                     Label { text: "Artist"; width: 52px; }
-                    Field { value: Files.artist; commit(t) => { Files.set-info("artist", t); } }
+                    Field { field: "artist"; value: Files.artist; commit(t) => { Files.set-info("artist", t); } }
                 }
                 ToolButton { text: "More details…"; tip: "Album, words, music, copyright, who wrote the tab"; clicked => { Files.info-shown = true; } }
             }

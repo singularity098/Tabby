@@ -4,16 +4,20 @@
 //! them (tab), else placing the notes on the neck.
 //!
 //! Technical marks carried both ways: hammer-ons and pull-offs, slides,
-//! bends, harmonics, palm muting, accents, staccato, ghost and dead notes,
-//! tremolo picking, trills, vibrato and grace notes.
+//! bends, harmonics, palm muting, let ring, accents, staccato, ghost and
+//! dead notes, tremolo picking, trills, vibrato, grace notes, strums, pick
+//! strokes and tapping; and the text above beats, each track's volume and
+//! pan, and swing. What MusicXML has no mark for (slaps, pops, fades, the
+//! whammy bar, slides struck again, the line a drum is on) is carried as
+//! `other-technical` marks, which other programs pass over.
 
 use std::fmt::Write;
 
 use roxmltree::Node;
 
 use super::{
-    Bar, Beat, Bend, Document, Duration, Grace, Harmonic, Info, MeasureHead, Note, Slide, Track,
-    DRUM_STRINGS, FORTE,
+    Bar, Beat, Bend, Document, Duration, Grace, Harmonic, Info, MeasureHead, Note, Slide, Stroke,
+    Technique, Track, DRUM_STRINGS, FORTE,
 };
 use crate::song::{err, Result};
 
@@ -120,7 +124,65 @@ struct VoiceIn {
     /// The notes of each beat as MIDI keys (to place them on strings when
     /// the file gives no tab), parallel to `beats`.
     keys: Vec<Vec<u8>>,
+    /// Where each beat starts, parallel to `beats`.
+    starts: Vec<i64>,
     end: i64,
+}
+
+/// A note's bend: up; up and released; bent before it is struck, and
+/// released or held.
+fn read_bend(technical: Node) -> Option<Bend> {
+    let bends: Vec<Node> = technical
+        .children()
+        .filter(|c| c.has_tag_name("bend"))
+        .collect();
+    let first = *bends.first()?;
+    let alter = num::<f64>(first, "bend-alter").unwrap_or(2.0);
+    // (A release's may be written as going down.)
+    let v = (alter.abs() * 50.0).round().min(1200.0) as i16;
+    let has = |name: &str| bends.iter().any(|b| child(*b, name).is_some());
+    Some(match (has("pre-bend"), has("release")) {
+        (true, true) => Bend::release(v),
+        (true, false) => Bend {
+            points: vec![(0, v), (60, v)],
+        },
+        (false, true) => Bend::up_release(v),
+        (false, false) if alter < 0.0 => Bend {
+            points: vec![(0, 0), (15, -v), (60, -v)],
+        },
+        (false, false) => Bend::up(v),
+    })
+}
+
+/// A slide whose second note is struck again (MusicXML has one slide).
+const SHIFT_SLIDE: &str = "shift slide";
+
+/// The whammy bar's points, as "0:0 30:-100 60:0".
+fn read_whammy(s: &str) -> Option<Bend> {
+    let mut points = Vec::new();
+    for p in s.split_whitespace() {
+        let (at, v) = p.split_once(':')?;
+        let (at, v) = (at.parse::<u8>().ok()?, v.parse::<i16>().ok()?);
+        points.push((at.min(60), v.clamp(-1200, 1200)));
+    }
+    (!points.is_empty()).then_some(Bend { points })
+}
+
+fn write_bend(x: &mut String, b: &Bend) {
+    let at = |p: Option<&(u8, i16)>| p.map_or(0, |p| p.1);
+    let (first, last) = (at(b.points.first()), at(b.points.last()));
+    let peak = if b.peak() > 0 { b.peak() } else { last };
+    let mut one = |hundredths: i16, kind: &str| {
+        let _ = writeln!(
+            x,
+            "            <bend>\n              <bend-alter>{}</bend-alter>{kind}\n            </bend>",
+            hundredths as f64 / 50.0
+        );
+    };
+    one(peak, if first != 0 { "<pre-bend/>" } else { "" });
+    if last < peak {
+        one(last - peak, "<release/>");
+    }
 }
 
 /// Reads a MusicXML file.
@@ -164,6 +226,19 @@ pub fn read(data: &[u8]) -> Result<Document> {
             }
         }
         info.copyright = text(id, "rights");
+        for f in id
+            .descendants()
+            .filter(|c| c.has_tag_name("miscellaneous-field"))
+        {
+            let v = f.text().unwrap_or("").trim().to_string();
+            match f.attribute("name") {
+                Some("subtitle") => info.subtitle = v,
+                Some("album") => info.album = v,
+                Some("instructions") => info.instructions = v,
+                Some("notice") => info.notice = v,
+                _ => {}
+            }
+        }
     }
     if info.artist.is_empty() {
         info.artist = info.music.clone();
@@ -190,30 +265,44 @@ pub fn read(data: &[u8]) -> Result<Document> {
                     drum_keys.insert(iid.to_string(), k.clamp(1, 128) - 1);
                 }
             }
-            names.insert(id, (name, program, channel == Some(10) || unpitched));
+            let level = |name: &str| mi.and_then(|m| num::<f64>(m, name));
+            // Per cent, and degrees from the middle.
+            let volume = level("volume").map(|v| (v.clamp(0.0, 100.0) * 1.27).round() as u8);
+            let pan = level("pan").map(|p| {
+                (64.0 + p.clamp(-90.0, 90.0) * 64.0 / 90.0)
+                    .round()
+                    .min(127.0) as u8
+            });
+            names.insert(
+                id,
+                (name, program, channel == Some(10) || unpitched, volume, pan),
+            );
         }
     }
 
     let mut measures: Vec<MeasureHead> = Vec::new();
     let mut tracks: Vec<Track> = Vec::new();
     let mut tempo = None;
+    let mut tempos: Vec<(usize, f64, f64)> = Vec::new();
     for (pi, part) in root
         .children()
         .filter(|c| c.has_tag_name("part"))
         .enumerate()
     {
         let id = part.attribute("id").unwrap_or("");
-        let (name, program, drums) =
+        let (name, program, drums, volume, pan) =
             names
                 .get(id)
                 .cloned()
-                .unwrap_or((format!("Track {}", pi + 1), 25, false));
+                .unwrap_or((format!("Track {}", pi + 1), 25, false, None, None));
         let mut track = if drums {
             Track::drums(name)
         } else {
             Track::guitar(name)
         };
         track.program = program;
+        track.volume = volume.unwrap_or(track.volume);
+        track.pan = pan.unwrap_or(track.pan);
         let mut tuning: Option<Vec<(usize, u8)>> = None;
         let mut divisions = 1i64;
         let mut sig = (4u8, 4u8);
@@ -233,6 +322,7 @@ pub fn read(data: &[u8]) -> Result<Document> {
                 if let Some(p) = measures.last() {
                     h.key = p.key;
                     h.minor = p.minor;
+                    h.swing = p.swing;
                 }
                 measures.push(h);
             }
@@ -240,7 +330,28 @@ pub fn read(data: &[u8]) -> Result<Document> {
             let mut pos = 0i64;
             let mut last_start = 0i64;
             let mut last_voice = 0usize;
+            // The grace notes before the beat, by string, and whether that
+            // beat has begun (what it left of them is no other beat's).
             let mut graces: Vec<(u8, Grace)> = Vec::new();
+            let mut graced = false;
+            // Words above the bar, where, and over which voice.
+            let mut words: Vec<(i64, String, Option<usize>)> = Vec::new();
+            // A tempo or swing from here on.
+            let mut sounds = |s: Node, pos: i64, divisions: i64, head: &mut MeasureHead| {
+                if let Some(sw) = child(s, "swing") {
+                    head.swing = child(sw, "straight").is_none();
+                }
+                let t = s.attribute("tempo").and_then(|t| t.parse::<f64>().ok());
+                if let Some(t) = t.filter(|&t| t > 0.0) {
+                    let len = (head.quarters() * divisions as f64).max(1.0);
+                    let at = pos.max(0) as f64 / len;
+                    if mi == 0 && tempo.is_none() && at < 0.5 {
+                        tempo = Some(t);
+                    } else {
+                        tempos.push((mi, at, t));
+                    }
+                }
+            };
             for e in m.children().filter(|c| c.is_element()) {
                 match e.tag_name().name() {
                     "attributes" => {
@@ -296,18 +407,18 @@ pub fn read(data: &[u8]) -> Result<Document> {
                         }
                     }
                     "direction" => {
-                        if let Some(s) = child(e, "sound") {
-                            if let Some(t) =
-                                s.attribute("tempo").and_then(|t| t.parse::<f64>().ok())
-                            {
-                                if first_part && t > 0.0 {
-                                    if mi == 0 && tempo.is_none() {
-                                        tempo = Some(t);
-                                    } else {
-                                        measures[mi].tempo = Some(t);
-                                    }
-                                }
-                            }
+                        if let Some(s) = child(e, "sound").filter(|_| first_part) {
+                            sounds(s, pos, divisions, &mut measures[mi]);
+                        }
+                        let t: Vec<&str> = e
+                            .descendants()
+                            .filter(|c| c.has_tag_name("words"))
+                            .filter_map(|w| Some(w.text()?.trim()).filter(|t| !t.is_empty()))
+                            .collect();
+                        if !t.is_empty() {
+                            // (Each staff's voices are four numbers on.)
+                            let voice = num::<usize>(e, "voice").filter(|v| *v > 0);
+                            words.push((pos, t.join(" "), voice.map(|v| (v - 1) % 4)));
                         }
                         if first_part {
                             for w in e.descendants().filter(|c| c.has_tag_name("rehearsal")) {
@@ -319,14 +430,8 @@ pub fn read(data: &[u8]) -> Result<Document> {
                         }
                     }
                     "sound" => {
-                        if let Some(t) = e.attribute("tempo").and_then(|t| t.parse::<f64>().ok()) {
-                            if first_part && t > 0.0 {
-                                if mi == 0 && tempo.is_none() {
-                                    tempo = Some(t);
-                                } else {
-                                    measures[mi].tempo = Some(t);
-                                }
-                            }
+                        if first_part {
+                            sounds(e, pos, divisions, &mut measures[mi]);
                         }
                     }
                     "barline" => {
@@ -410,8 +515,10 @@ pub fn read(data: &[u8]) -> Result<Document> {
                                 .flat_map(|n| n.children().filter(|c| c.has_tag_name("tied"))),
                         );
                         for t in ties {
-                            if t.attribute("type") == Some("stop") {
-                                note.tie = true;
+                            match t.attribute("type") {
+                                Some("stop") => note.tie = true,
+                                Some("let-ring") => note.fx.let_ring = true,
+                                _ => {}
                             }
                         }
                         if child(e, "notehead")
@@ -429,6 +536,11 @@ pub fn read(data: &[u8]) -> Result<Document> {
                                 note.fx.accent = child(a, "accent").is_some();
                                 note.fx.heavy_accent = child(a, "strong-accent").is_some();
                                 note.fx.staccato = child(a, "staccato").is_some();
+                                for (name, slide) in SLIDES {
+                                    if child(a, name).is_some() {
+                                        note.fx.slide = slide;
+                                    }
+                                }
                             }
                             if let Some(o) = child(n, "ornaments") {
                                 if child(o, "trill-mark").is_some() {
@@ -471,17 +583,7 @@ pub fn read(data: &[u8]) -> Result<Document> {
                                         Harmonic::Natural
                                     };
                             }
-                            if let Some(b) = child(t, "bend") {
-                                let alter = num::<f64>(b, "bend-alter").unwrap_or(2.0);
-                                let v = (alter * 50.0).round() as i16;
-                                note.fx.bend = Some(if child(b, "release").is_some() {
-                                    Bend::up_release(v)
-                                } else if child(b, "pre-bend").is_some() {
-                                    Bend::release(v)
-                                } else {
-                                    Bend::up(v)
-                                });
-                            }
+                            note.fx.bend = read_bend(t);
                             if child(t, "palm-mute").is_some() {
                                 note.fx.palm_mute = true;
                             }
@@ -490,13 +592,62 @@ pub fn read(data: &[u8]) -> Result<Document> {
                             }
                         }
                         if let Some(n) = notations {
-                            if n.descendants().any(|c| {
-                                c.has_tag_name("other-technical")
-                                    && c.text().unwrap_or("").contains("P.M.")
-                            }) {
-                                note.fx.palm_mute = true;
+                            for o in n
+                                .descendants()
+                                .filter(|c| c.has_tag_name("other-technical"))
+                            {
+                                let t = o.text().unwrap_or("");
+                                if t.contains("P.M.") {
+                                    note.fx.palm_mute = true;
+                                }
+                                if t == SHIFT_SLIDE && note.fx.slide == Slide::Legato {
+                                    note.fx.slide = Slide::Shift;
+                                }
+                                for (name, h) in HARMONICS {
+                                    if t.contains(name) {
+                                        note.fx.harmonic = h;
+                                    }
+                                }
                             }
                         }
+                        // What is done to the whole beat, from any note of it.
+                        let bfx = |b: &mut Beat| {
+                            if let Some(a) = notations.and_then(|n| child(n, "arpeggiate")) {
+                                b.fx.stroke = match a.attribute("direction") {
+                                    Some("down") => Stroke::Up,
+                                    _ => Stroke::Down,
+                                };
+                            }
+                            let Some(t) = technical else { return };
+                            if child(t, "down-bow").is_some() {
+                                b.fx.pick = 1;
+                            } else if child(t, "up-bow").is_some() {
+                                b.fx.pick = 2;
+                            }
+                            if child(t, "tap").is_some() {
+                                b.fx.technique = Technique::Tap;
+                            }
+                            for o in t.children().filter(|c| c.has_tag_name("other-technical")) {
+                                match o.text().unwrap_or("").trim() {
+                                    "slap" => b.fx.technique = Technique::Slap,
+                                    "pop" => b.fx.technique = Technique::Pop,
+                                    "fade in" => b.fx.fade_in = true,
+                                    o => {
+                                        if let Some(w) = o.strip_prefix("whammy ") {
+                                            b.fx.tremolo_bar = read_whammy(w);
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        // The line a drum is written on (from the lowest).
+                        let line = technical
+                            .into_iter()
+                            .flat_map(|t| t.children())
+                            .filter(|c| c.has_tag_name("other-technical"))
+                            .find_map(|c| {
+                                c.text()?.trim().strip_prefix("line ")?.parse::<u8>().ok()
+                            });
                         let rest = child(e, "rest").is_some();
                         // The beat's value: from its type, else from its
                         // length.
@@ -521,22 +672,45 @@ pub fn read(data: &[u8]) -> Result<Document> {
                                 (dur * super::PPQ as i64 / divisions).max(1) as u32
                             ),
                         };
-                        if rest
-                            && child(e, "rest").and_then(|r| r.attribute("measure")) == Some("yes")
-                        {
-                            d = Duration::new(1);
+                        // A rest a bar long is as long as the bar, whatever
+                        // it is drawn as.
+                        let bar_rest = rest
+                            && (child(e, "rest").and_then(|r| r.attribute("measure"))
+                                == Some("yes")
+                                || child(e, "type").is_none());
+                        let mut rests = Vec::new();
+                        if bar_rest {
+                            rests =
+                                Duration::fill((dur.max(0) * super::PPQ as i64 / divisions) as u32);
+                            if let Some(first) = rests.first() {
+                                d = *first;
+                            }
                         }
                         if let Some(g) = grace {
                             if let Some(k) = key {
                                 let s = string_fret.map(|(s, _)| s).unwrap_or(0);
+                                let into = |name: &str| {
+                                    technical.is_some_and(|t| child(t, name).is_some())
+                                };
+                                let slides = notations.is_some_and(|n| child(n, "slide").is_some());
+                                if graced {
+                                    graces.clear();
+                                    graced = false;
+                                }
                                 graces.push((
                                     s,
                                     Grace {
                                         fret: string_fret.map(|(_, f)| f).unwrap_or(k),
                                         base: base_of(&text(e, "type")).unwrap_or(32).clamp(16, 64),
-                                        dead: false,
+                                        dead: note.fx.dead,
                                         on_beat: g.attribute("slash") != Some("yes"),
-                                        transition: 0,
+                                        transition: if into("hammer-on") || into("pull-off") {
+                                            3
+                                        } else if into("bend") {
+                                            2
+                                        } else {
+                                            slides as u8
+                                        },
                                     },
                                 ));
                             }
@@ -559,10 +733,17 @@ pub fn read(data: &[u8]) -> Result<Document> {
                                 {
                                     voice.beats.push(Beat::rest(r));
                                     voice.keys.push(Vec::new());
+                                    voice.starts.push(voice.end);
                                 }
                             }
                             voice.beats.push(Beat::rest(d));
                             voice.keys.push(Vec::new());
+                            voice.starts.push(at_div);
+                            for r in rests.iter().skip(1) {
+                                voice.beats.push(Beat::rest(*r));
+                                voice.keys.push(Vec::new());
+                                voice.starts.push(at_div);
+                            }
                             voice.end = at_div + dur;
                             last_start = start;
                             last_voice = vi;
@@ -581,18 +762,40 @@ pub fn read(data: &[u8]) -> Result<Document> {
                             note.string = s; // high-first for now
                             note.fret = f;
                         } else {
-                            note.string = 0;
+                            note.string = line.filter(|_| drums).map_or(0, |l| l.max(1));
                             note.fret = k;
                         }
-                        for (gs, g) in graces.drain(..) {
-                            if string_fret.is_none_or(|(s, _)| s == gs) {
-                                note.fx.grace = Some(g);
-                            }
+                        // (Each note of a chord has its own.)
+                        if graced && !chord {
+                            graces.clear();
                         }
+                        graced = true;
+                        let own = |(gs, _): &(u8, Grace)| string_fret.is_none_or(|(s, _)| s == *gs);
+                        if let Some(i) = graces.iter().position(own) {
+                            note.fx.grace = Some(graces.remove(i).1);
+                        }
+                        bfx(beat);
                         beat.notes.push(note);
                         voice.keys.last_mut().unwrap().push(k);
                     }
                     _ => {}
+                }
+            }
+            // Each on the beat struck there, or the last before it.
+            for (at, text, voice) in words {
+                let struck = |v: &VoiceIn| v.starts.contains(&at);
+                let v = voice
+                    .filter(|v| voices.get(*v).is_some_and(struck))
+                    .or_else(|| voices.iter().position(struck))
+                    .unwrap_or(0);
+                let v = &mut voices[v];
+                let k = v.starts.partition_point(|&s| s <= at).max(1) - 1;
+                let k = v.starts.iter().position(|&s| s == at).unwrap_or(k);
+                if let Some(b) = v.beats.get_mut(k) {
+                    b.text = Some(match b.text.take() {
+                        Some(t) if t != text => format!("{t} {text}"),
+                        _ => text,
+                    });
                 }
             }
             let mut bar = Bar { voices: Vec::new() };
@@ -621,8 +824,22 @@ pub fn read(data: &[u8]) -> Result<Document> {
             for (voice, vkeys) in bar.voices.iter_mut().zip(keys) {
                 for (beat, bkeys) in voice.iter_mut().zip(vkeys) {
                     if drums {
-                        for (i, note) in beat.notes.iter_mut().enumerate() {
-                            note.string = i as u8;
+                        // On the lines given, each its own; else in order.
+                        let mut lines: Vec<u8> = beat.notes.iter().map(|n| n.string).collect();
+                        lines.sort_unstable();
+                        lines.dedup();
+                        if lines.len() == beat.notes.len()
+                            && lines.iter().all(|l| (1..=n).contains(l))
+                        {
+                            for note in &mut beat.notes {
+                                note.string -= 1;
+                            }
+                            beat.notes.sort_by_key(|n| n.string);
+                        } else {
+                            beat.notes.sort_by_key(|n| n.fret);
+                            for (i, note) in beat.notes.iter_mut().enumerate() {
+                                note.string = i as u8;
+                            }
                         }
                     } else if tab_given {
                         for note in beat.notes.iter_mut() {
@@ -630,7 +847,7 @@ pub fn read(data: &[u8]) -> Result<Document> {
                         }
                     } else {
                         let places = place(bkeys, &track.strings, track.capo);
-                        for (note, p) in beat.notes.iter_mut().zip(places) {
+                        for ((note, p), &k) in beat.notes.iter_mut().zip(places).zip(bkeys) {
                             match p {
                                 Some((s, f)) => {
                                     note.string = s;
@@ -638,8 +855,23 @@ pub fn read(data: &[u8]) -> Result<Document> {
                                 }
                                 None => note.string = u8::MAX,
                             }
+                            // (A grace note's on the same string, if that
+                            // has it: it was read as a key.)
+                            if let Some(mut g) = note.fx.grace.take() {
+                                let f = note.fret as i32 + g.fret as i32 - k as i32;
+                                if (0..=track.frets as i32).contains(&f) {
+                                    g.fret = f as u8;
+                                    note.fx.grace = Some(g);
+                                }
+                            }
                         }
                         beat.notes.retain(|n| n.string != u8::MAX);
+                    }
+                    // A trill doesn't say what with: the note a step above.
+                    for n in &mut beat.notes {
+                        if let Some(t) = &mut n.fx.trill {
+                            t.0 = n.fret.saturating_add(2);
+                        }
                     }
                 }
             }
@@ -649,6 +881,7 @@ pub fn read(data: &[u8]) -> Result<Document> {
     if tracks.is_empty() {
         return err("the score has no parts");
     }
+    super::place_tempos(&mut measures, &tempos);
     Ok(Document {
         info,
         tempo: tempo.unwrap_or(120.0),
@@ -683,6 +916,21 @@ pub(crate) fn place(keys: &[u8], strings: &[u8], capo: u8) -> Vec<Option<(u8, u8
 }
 
 // --------------------------------------------------------------- writing
+
+/// Slides from nowhere and to nowhere, as MusicXML's articulations.
+const SLIDES: [(&str, Slide); 4] = [
+    ("scoop", Slide::InBelow),
+    ("plop", Slide::InAbove),
+    ("doit", Slide::OutUp),
+    ("falloff", Slide::OutDown),
+];
+
+/// The harmonics it has no element for, as they are marked over a tab.
+const HARMONICS: [(&str, Harmonic); 3] = [
+    ("P.H.", Harmonic::Pinch),
+    ("T.H.", Harmonic::Tapped),
+    ("S.H.", Harmonic::Semi),
+];
 
 fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -798,6 +1046,13 @@ pub fn write(doc: &Document) -> String {
         };
         let _ = writeln!(x, "    <creator type=\"composer\">{}</creator>", escape(c));
     }
+    if !i.artist.is_empty() {
+        let _ = writeln!(
+            x,
+            "    <creator type=\"artist\">{}</creator>",
+            escape(&i.artist)
+        );
+    }
     if !i.words.is_empty() {
         let _ = writeln!(
             x,
@@ -815,9 +1070,25 @@ pub fn write(doc: &Document) -> String {
     if !i.copyright.is_empty() {
         let _ = writeln!(x, "    <rights>{}</rights>", escape(&i.copyright));
     }
-    x.push_str(
-        "    <encoding>\n      <software>Tabby</software>\n    </encoding>\n  </identification>\n",
-    );
+    x.push_str("    <encoding>\n      <software>Tabby</software>\n    </encoding>\n");
+    let more = [
+        ("subtitle", &i.subtitle),
+        ("album", &i.album),
+        ("instructions", &i.instructions),
+        ("notice", &i.notice),
+    ];
+    if more.iter().any(|(_, v)| !v.is_empty()) {
+        x.push_str("    <miscellaneous>\n");
+        for (name, v) in more.iter().filter(|(_, v)| !v.is_empty()) {
+            let _ = writeln!(
+                x,
+                "      <miscellaneous-field name=\"{name}\">{}</miscellaneous-field>",
+                escape(v)
+            );
+        }
+        x.push_str("    </miscellaneous>\n");
+    }
+    x.push_str("  </identification>\n");
     x.push_str("  <part-list>\n");
     let chans = super::perform::channels(doc);
     for (k, t) in doc.tracks.iter().enumerate() {
@@ -843,8 +1114,8 @@ pub fn write(doc: &Document) -> String {
             name = name,
             ch = chans[k] + 1,
             prog = t.program as u32 + 1,
-            vol = (t.volume as u32 * 100 / 127),
-            pan = ((t.pan as i32 - 64) * 90 / 64),
+            vol = hundredth(t.volume as f64 / 1.27),
+            pan = hundredth((t.pan as f64 - 64.0) * 90.0 / 64.0),
         );
     }
     x.push_str("  </part-list>\n");
@@ -853,6 +1124,11 @@ pub fn write(doc: &Document) -> String {
     }
     x.push_str("</score-partwise>\n");
     x
+}
+
+/// Rounded to two places.
+fn hundredth(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }
 
 /// For each voice's beats in order through the song: which of its notes
@@ -886,6 +1162,7 @@ fn write_part(x: &mut String, doc: &Document, t: &Track, id: usize) {
     let ties: Vec<Vec<Vec<Vec<u8>>>> = (0..2).map(|v| tie_outs(t, v)).collect();
     let mut last_sig = None;
     let mut last_key = None;
+    let mut swing = false;
     let staves = if t.drums { 1 } else { 2 };
     for (bi, (head, bar)) in doc.measures.iter().zip(&t.bars).enumerate() {
         let _ = writeln!(x, "    <measure number=\"{}\">", bi + 1);
@@ -996,29 +1273,33 @@ fn write_part(x: &mut String, doc: &Document, t: &Track, id: usize) {
                 bpm = bpm,
             );
         }
-        let ticks = head.ticks();
+        if head.swing != swing {
+            swing = head.swing;
+            let how = if swing {
+                "<first>2</first><second>1</second><swing-type>eighth</swing-type>"
+            } else {
+                "<straight/>"
+            };
+            let _ = writeln!(
+                x,
+                "      <sound>\n        <swing>{how}</swing>\n      </sound>"
+            );
+        }
+        // How far into the bar what is written so far goes.
+        let mut at = 0;
         for staff in 1..=staves {
-            let mut first_in_staff = true;
             for v in 0..bar.voices.len().min(2) {
                 let beats = bar.voice(v);
                 if beats.is_empty() {
                     continue;
                 }
-                if !first_in_staff {
+                if at > 0 {
                     let _ = writeln!(
                         x,
-                        "      <backup>\n        <duration>{}</duration>\n      </backup>",
-                        bar.voice_ticks(v - 1).min(ticks)
+                        "      <backup>\n        <duration>{at}</duration>\n      </backup>"
                     );
                 }
-                if first_in_staff && staff == 2 {
-                    let _ = writeln!(
-                        x,
-                        "      <backup>\n        <duration>{}</duration>\n      </backup>",
-                        bar.voice_ticks(bar.voices.len().min(2) - 1).min(ticks)
-                    );
-                }
-                first_in_staff = false;
+                at = bar.voice_ticks(v);
                 let voice = v as u32 + 1 + (staff as u32 - 1) * 4;
                 let mut in_tuplet = false;
                 for (k, b) in beats.iter().enumerate() {
@@ -1076,6 +1357,38 @@ fn write_part(x: &mut String, doc: &Document, t: &Track, id: usize) {
     x.push_str("  </part>\n");
 }
 
+/// A beat's pick stroke or tap, on a note of it.
+fn pick_mark(x: &mut String, b: &Beat) {
+    match b.fx.pick {
+        1 => x.push_str("            <down-bow/>\n"),
+        2 => x.push_str("            <up-bow/>\n"),
+        _ => {}
+    }
+    if b.fx.technique == Technique::Tap {
+        x.push_str("            <tap/>\n");
+    }
+}
+
+/// What is done to a beat that MusicXML has no mark for, on a note of it
+/// (the `first`, for what is long).
+fn beat_marks(x: &mut String, b: &Beat, first: bool) {
+    let slapped = match b.fx.technique {
+        Technique::Slap => Some("slap"),
+        Technique::Pop => Some("pop"),
+        _ => None,
+    };
+    for o in slapped.into_iter().chain(b.fx.fade_in.then_some("fade in")) {
+        let _ = writeln!(x, "            <other-technical>{o}</other-technical>");
+    }
+    if let Some(w) = b.fx.tremolo_bar.as_ref().filter(|_| first) {
+        x.push_str("            <other-technical>whammy");
+        for (at, v) in &w.points {
+            let _ = write!(x, " {at}:{v}");
+        }
+        x.push_str("</other-technical>\n");
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_beat(
     x: &mut String,
@@ -1089,7 +1402,14 @@ fn write_beat(
     tstop: bool,
 ) {
     let d = b.dur;
-    let common = |x: &mut String, tie_in: bool, tie_out: bool| {
+    if let Some(t) = b.text.as_ref().filter(|_| staff == 1) {
+        let _ = writeln!(
+            x,
+            "      <direction placement=\"above\">\n        <direction-type>\n          <words>{}</words>\n        </direction-type>\n        <voice>{voice}</voice>\n      </direction>",
+            escape(t)
+        );
+    }
+    let common = |x: &mut String, tie_in: bool, tie_out: bool, head: &str| {
         let _ = writeln!(x, "        <duration>{}</duration>", d.ticks());
         if tie_in {
             x.push_str("        <tie type=\"stop\"/>\n");
@@ -1109,6 +1429,8 @@ fn write_beat(
                 d.tuplet.0, d.tuplet.1
             );
         }
+        // (The note's head goes before its staff.)
+        x.push_str(head);
         if !t.drums {
             let _ = writeln!(x, "        <staff>{staff}</staff>");
         }
@@ -1123,7 +1445,7 @@ fn write_beat(
     };
     if b.notes.is_empty() {
         x.push_str("      <note>\n        <rest/>\n");
-        common(x, false, false);
+        common(x, false, false, "");
         if tstart || tstop {
             x.push_str("        <notations>\n");
             tuplet(x);
@@ -1155,13 +1477,30 @@ fn write_beat(
                 "        <voice>{voice}</voice>\n        <type>{}</type>",
                 type_name(g.base)
             );
+            if g.dead {
+                x.push_str("        <notehead>x</notehead>\n");
+            }
             if !t.drums {
                 let _ = writeln!(x, "        <staff>{staff}</staff>");
             }
             if staff == 2 {
+                x.push_str("        <notations>\n");
+                if g.transition == 1 {
+                    x.push_str("          <slide type=\"start\" line-type=\"solid\"/>\n");
+                }
+                x.push_str("          <technical>\n");
+                if g.transition == 3 {
+                    x.push_str("            <hammer-on type=\"start\">H</hammer-on>\n");
+                } else if g.transition == 2 {
+                    let up = n.fret.saturating_sub(g.fret);
+                    let _ = writeln!(
+                        x,
+                        "            <bend>\n              <bend-alter>{up}</bend-alter>\n            </bend>"
+                    );
+                }
                 let _ = writeln!(
                     x,
-                    "        <notations>\n          <technical>\n            <string>{}</string>\n            <fret>{}</fret>\n          </technical>\n        </notations>",
+                    "            <string>{}</string>\n            <fret>{}</fret>\n          </technical>\n        </notations>",
                     strings - n.string as usize,
                     g.fret
                 );
@@ -1187,12 +1526,13 @@ fn write_beat(
             let _ = writeln!(x, "          <alter>{alter}</alter>");
         }
         let _ = writeln!(x, "          <octave>{octave}</octave>\n        </pitch>");
-        common(x, n.tie, tie_out);
-        if f.dead {
-            x.push_str("        <notehead>x</notehead>\n");
-        } else if f.ghost {
-            x.push_str("        <notehead parentheses=\"yes\">normal</notehead>\n");
-        }
+        let head = match (f.dead, f.ghost) {
+            (true, true) => "        <notehead parentheses=\"yes\">x</notehead>\n",
+            (true, false) => "        <notehead>x</notehead>\n",
+            (false, true) => "        <notehead parentheses=\"yes\">normal</notehead>\n",
+            (false, false) => "",
+        };
+        common(x, n.tie, tie_out, head);
         x.push_str("        <notations>\n");
         if n.tie {
             x.push_str("          <tied type=\"stop\"/>\n");
@@ -1200,13 +1540,17 @@ fn write_beat(
         if tie_out {
             x.push_str("          <tied type=\"start\"/>\n");
         }
+        if f.let_ring {
+            x.push_str("          <tied type=\"let-ring\"/>\n");
+        }
         if i == 0 {
             tuplet(x);
         }
         if matches!(f.slide, Slide::Shift | Slide::Legato) {
             x.push_str("          <slide type=\"start\" line-type=\"solid\"/>\n");
         }
-        if f.accent || f.heavy_accent || f.staccato {
+        let slide = SLIDES.iter().find(|s| s.1 == f.slide);
+        if f.accent || f.heavy_accent || f.staccato || slide.is_some() {
             x.push_str("          <articulations>\n");
             if f.accent {
                 x.push_str("            <accent/>\n");
@@ -1216,6 +1560,9 @@ fn write_beat(
             }
             if f.staccato {
                 x.push_str("            <staccato/>\n");
+            }
+            if let Some((name, _)) = slide {
+                let _ = writeln!(x, "            <{name}/>");
             }
             x.push_str("          </articulations>\n");
         }
@@ -1237,13 +1584,23 @@ fn write_beat(
             }
             x.push_str("          </ornaments>\n");
         }
+        match b.fx.stroke {
+            Stroke::None => {}
+            // Down across the strings is up in pitch.
+            Stroke::Down => x.push_str("          <arpeggiate direction=\"up\"/>\n"),
+            Stroke::Up => x.push_str("          <arpeggiate direction=\"down\"/>\n"),
+        }
+        let tap = b.fx.technique == Technique::Tap;
         let technical = staff == 2
             || f.hammer
             || f.bend.is_some()
             || f.harmonic != Harmonic::None
-            || f.palm_mute;
+            || f.palm_mute
+            || b.fx.pick != 0
+            || tap;
         if technical && !t.drums {
             x.push_str("          <technical>\n");
+            pick_mark(x, b);
             if f.hammer {
                 x.push_str("            <hammer-on type=\"start\">H</hammer-on>\n");
             }
@@ -1254,13 +1611,23 @@ fn write_beat(
                     x.push_str("            <harmonic><artificial/></harmonic>\n");
                 }
             }
+            if let Some((name, _)) = HARMONICS.iter().find(|h| h.1 == f.harmonic) {
+                let _ = writeln!(x, "            <other-technical>{name}</other-technical>");
+            }
             if let Some(bend) = &f.bend {
-                let _ = writeln!(x, "            <bend>\n              <bend-alter>{}</bend-alter>\n            </bend>", bend.peak() as f64 / 50.0);
+                write_bend(x, bend);
             }
             if f.palm_mute {
                 x.push_str("            <other-technical>P.M.</other-technical>\n");
             }
             if staff == 2 {
+                if f.slide == Slide::Shift {
+                    let _ = writeln!(
+                        x,
+                        "            <other-technical>{SHIFT_SLIDE}</other-technical>"
+                    );
+                }
+                beat_marks(x, b, i == 0);
                 let _ = writeln!(
                     x,
                     "            <string>{}</string>\n            <fret>{}</fret>",
@@ -1269,6 +1636,16 @@ fn write_beat(
                 );
             }
             x.push_str("          </technical>\n");
+        }
+        if t.drums {
+            x.push_str("          <technical>\n");
+            pick_mark(x, b);
+            beat_marks(x, b, i == 0);
+            let _ = writeln!(
+                x,
+                "            <other-technical>line {}</other-technical>\n          </technical>",
+                n.string + 1
+            );
         }
         x.push_str("        </notations>\n");
         x.push_str("      </note>\n");
@@ -1336,9 +1713,220 @@ mod tests {
         );
     }
 
+    /// The standard gives the parts of a note, a direction and the song's
+    /// details in one order, which some programs hold a file to.
+    fn in_order(xml: &str) {
+        let orders: [(&str, &[&str]); 3] = [
+            (
+                "note",
+                &[
+                    "grace",
+                    "chord",
+                    "pitch",
+                    "rest",
+                    "duration",
+                    "tie",
+                    "voice",
+                    "type",
+                    "dot",
+                    "time-modification",
+                    "notehead",
+                    "staff",
+                    "notations",
+                ],
+            ),
+            ("direction", &["direction-type", "voice", "staff", "sound"]),
+            (
+                "identification",
+                &["creator", "rights", "encoding", "miscellaneous"],
+            ),
+        ];
+        let options = roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        };
+        let doc = roxmltree::Document::parse_with_options(xml, options).unwrap();
+        for (tag, order) in orders {
+            for e in doc.descendants().filter(|e| e.has_tag_name(tag)) {
+                let at: Vec<usize> = e
+                    .children()
+                    .filter(|c| c.is_element())
+                    .map(|c| {
+                        let name = c.tag_name().name();
+                        let i = order.iter().position(|o| *o == name);
+                        i.unwrap_or_else(|| panic!("{name} in a {tag}"))
+                    })
+                    .collect();
+                assert!(at.is_sorted(), "{tag}: {at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_what_musicxml_has_no_mark_for() {
+        let mut d = Document::new();
+        d.info.subtitle = "Live & loud".into();
+        d.info.album = "First".into();
+        let grace = |fret, transition, dead| {
+            Some(Grace {
+                fret,
+                base: 32,
+                dead,
+                on_beat: false,
+                transition,
+            })
+        };
+        // A chord, a grace note to each of its notes.
+        let mut chord = Beat::rest(Duration::new(2));
+        let (mut a, mut b) = (Note::new(1, 5), Note::new(3, 7));
+        a.fx.grace = grace(3, 3, false);
+        b.fx.grace = grace(5, 1, true);
+        a.fx.slide = Slide::Shift;
+        b.fx.slide = Slide::Legato;
+        (a.fx.dead, a.fx.ghost) = (true, true);
+        chord.notes = vec![a, b];
+        chord.fx.technique = Technique::Pop;
+        chord.fx.fade_in = true;
+        chord.fx.tremolo_bar = Some(Bend {
+            points: vec![(0, 0), (30, -100), (60, 0)],
+        });
+        let mut next = Beat::rest(Duration::new(2));
+        next.notes = vec![Note::new(3, 9)];
+        // Words over the second voice, struck with the first.
+        let mut low = Beat::rest(Duration::new(1));
+        low.notes = vec![Note::new(0, 3)];
+        low.text = Some("bass".into());
+        d.tracks[0].bars[0].voices = vec![vec![chord, next], vec![low]];
+        let mut kit = Track::drums("Drums");
+        kit.bars = d.tracks[0].bars.clone();
+        let mut hit = Beat::rest(Duration::new(1));
+        hit.notes = vec![Note::new(1, 36), Note::new(4, 42)];
+        hit.fx.pick = 2;
+        hit.fx.technique = Technique::Tap;
+        for b in &mut kit.bars {
+            b.voices = vec![vec![hit.clone()]];
+        }
+        d.tracks.push(kit);
+        d.normalize();
+        let xml = super::write(&d);
+        in_order(&xml);
+        let mut back = super::read(xml.as_bytes()).unwrap();
+        back.normalize();
+        assert_eq!(back.info, d.info);
+        for (t, was) in back.tracks.iter().zip(&d.tracks) {
+            assert_eq!(t.bars[0], was.bars[0], "{}", was.name);
+        }
+    }
+
+    #[test]
+    fn grace_notes_without_tab_are_near_their_notes() {
+        let xml = r#"<score-partwise><part-list><score-part id="P1"><part-name>G</part-name></score-part></part-list>
+<part id="P1"><measure number="1"><attributes><divisions>1</divisions></attributes>
+<note><grace slash="yes"/><pitch><step>D</step><octave>4</octave></pitch><voice>1</voice><type>eighth</type></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>
+</measure></part></score-partwise>"#;
+        let d = super::read(xml.as_bytes()).unwrap();
+        let n = &d.tracks[0].bars[0].voices[0][0].notes[0];
+        // A whole step below, on the same string (or left out, below it).
+        assert_eq!(d.tracks[0].key_of(n), 64);
+        if let Some(g) = n.fx.grace {
+            assert_eq!(g.fret + 2, n.fret);
+        }
+    }
+
     #[test]
     fn places_notes_without_tab() {
         let p = super::place(&[40, 52, 64], &STANDARD, 0);
         assert_eq!(p, vec![Some((0, 0)), Some((2, 2)), Some((5, 0))]);
+    }
+
+    /// A song with everything the format carries, there and back.
+    #[test]
+    fn round_trips_marks_text_and_mix() {
+        let mut d = Document::new();
+        d.info.title = "T".into();
+        d.info.artist = "The Band".into();
+        d.info.music = "A Writer".into();
+        d.measures[1].swing = true;
+        d.measures[2].swing = true;
+        d.add_track(Track::drums("Drums"));
+        (d.tracks[0].volume, d.tracks[0].pan) = (77, 0);
+        (d.tracks[1].volume, d.tracks[1].pan) = (127, 127);
+        let mark = |f: &dyn Fn(&mut Beat)| {
+            let mut b = Beat {
+                dur: Duration::new(8),
+                notes: vec![Note::new(2, 7), Note::new(4, 5)],
+                ..Default::default()
+            };
+            f(&mut b);
+            b
+        };
+        let first = |f: &dyn Fn(&mut NoteFx)| mark(&|b| f(&mut b.notes[0].fx));
+        d.tracks[0].bars[0].voices = vec![
+            vec![
+                first(&|f| f.bend = Some(Bend::up_release(100))),
+                first(&|f| f.bend = Some(Bend::release(50))),
+                first(&|f| f.slide = Slide::InBelow),
+                first(&|f| f.slide = Slide::OutDown),
+                first(&|f| f.let_ring = true),
+                first(&|f| f.harmonic = Harmonic::Pinch),
+                first(&|f| f.harmonic = Harmonic::Tapped),
+                first(&|f| f.trill = Some((9, 16))),
+            ],
+            // A second voice too long for its bar: the tab after it still
+            // starts where the bar does.
+            vec![Beat {
+                dur: Duration::new(1).dotted(1),
+                notes: vec![Note::new(0, 3)],
+                ..Default::default()
+            }],
+        ];
+        d.tracks[0].bars[1].voices[0] = vec![
+            mark(&|b| b.text = Some("Slowly & <softly>".into())),
+            mark(&|b| b.fx.stroke = Stroke::Down),
+            mark(&|b| b.fx.stroke = Stroke::Up),
+            mark(&|b| b.fx.pick = 1),
+            mark(&|b| b.fx.pick = 2),
+            mark(&|b| b.fx.technique = Technique::Tap),
+            mark(&|b| b.text = Some("then".into())),
+        ];
+        d.normalize();
+        let mut back = read("a.musicxml", &write(&d, "a.musicxml").unwrap()).unwrap();
+        back.normalize();
+        assert_eq!(back.info, d.info);
+        assert_eq!(back.measures, d.measures);
+        assert_eq!(back.tracks[0].bars, d.tracks[0].bars);
+        for (a, b) in back.tracks.iter().zip(&d.tracks) {
+            assert_eq!((a.volume, a.pan), (b.volume, b.pan));
+        }
+    }
+
+    /// Bars of rest are written whole whatever the time signature, and a
+    /// change of tempo in the middle of the first bar isn't the song's.
+    #[test]
+    fn reads_bar_rests_and_tempo_changes() {
+        let bar = |n: u32, inside: &str| {
+            format!(
+                "<measure number=\"{n}\">{inside}<note><rest measure=\"yes\"/><duration>6</duration>\
+                 <voice>1</voice><type>whole</type></note></measure>"
+            )
+        };
+        let note = "<note><pitch><step>E</step><octave>4</octave></pitch><duration>3</duration>\
+                    <voice>1</voice><type>quarter</type><dot/></note>";
+        let x = format!(
+            "<score-partwise><part-list><score-part id=\"P1\"><part-name>G</part-name></score-part>\
+             </part-list><part id=\"P1\"><measure number=\"1\"><attributes><divisions>2</divisions>\
+             <time><beats>3</beats><beat-type>4</beat-type></time></attributes><sound tempo=\"120\"/>\
+             {note}<sound tempo=\"60\"/>{note}</measure>{}{}</part></score-partwise>",
+            bar(2, ""),
+            bar(3, "")
+        );
+        let d = read("a.musicxml", x.as_bytes()).unwrap();
+        assert_eq!(
+            d.tracks[0].bars[1].voices[0],
+            vec![Beat::rest(Duration::new(2).dotted(1))]
+        );
+        assert_eq!((d.tempo, d.measures[0].tempo), (120.0, None));
+        assert_eq!(d.measures[1].tempo, Some(60.0));
     }
 }

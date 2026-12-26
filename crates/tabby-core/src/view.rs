@@ -186,18 +186,12 @@ impl FxGroup {
             .collect()
     }
 
-    /// Picks item `index` (0 none) for the cursor's note or beat.
+    /// Picks item `index` (0 none) for the cursor's note or beat, or the
+    /// notes picked out.
     pub fn pick(&self, e: &mut crate::Editor, index: usize) {
-        let cur = self.current(e);
-        if index == cur {
-            return;
-        }
-        if cur > 0 {
-            e.toggle(self.items[cur - 1].0);
-        }
-        if index > 0 && index <= self.items.len() {
-            e.toggle(self.items[index - 1].0);
-        }
+        let all: Vec<Effect> = self.items.iter().map(|i| i.0).collect();
+        let which = index.checked_sub(1).and_then(|i| all.get(i).copied());
+        e.choose_effect(&all, which);
     }
 }
 
@@ -471,11 +465,7 @@ impl Session {
                 .position(|s| *s == head.sig)
                 .map_or(-1, |i| i as i32),
             signature_text: format!("{}/{}", head.sig.0, head.sig.1),
-            tempo: match (a, head.tempo) {
-                (0, _) => format!("{}", e.doc.tempo.round()),
-                (_, Some(t)) => format!("{}", t.round()),
-                _ => String::new(),
-            },
+            tempo: e.tempo_text(a).unwrap_or_default(),
             repeat_open: e.doc.measures[e.repeat_range().map_or(a, |r| r.0)].repeat_open,
             repeat_times: e.doc.measures[e.repeat_range().map_or(b, |r| r.1)].repeat_close as i32
                 + 1,

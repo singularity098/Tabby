@@ -58,7 +58,7 @@ impl<'a> R<'a> {
                 n = self.u32()? as usize;
             }
         }
-        Ok(self.take(n)?.iter().map(|&c| c as char).collect())
+        Ok(self.take(n)?.iter().map(|&c| super::from_1252(c)).collect())
     }
 
     /// The bytes of a small array: a count, then that many items `size`
@@ -1034,7 +1034,7 @@ mod tests {
     fn reads_tempo_markers() {
         let d = file("tempo_markers.ptb");
         // 99 half notes a minute.
-        assert!(d.measures.iter().any(|m| m.tempo == Some(198.0)));
+        assert!((0..d.measures.len()).any(|m| d.tempo_at(m) == 198.0));
     }
 
     #[test]

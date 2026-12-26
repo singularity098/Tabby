@@ -4,7 +4,7 @@
 // bends, harmonics, strums...) are lists; the rest are toggles.
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { IconButton, Dropdown, ToolButton, TextField, Tip } from "widgets.slint";
+import { IconButton, Dropdown, ToolButton, Field, Tip } from "widgets.slint";
 import { Edit } from "state.slint";
 
 component Divider inherits Rectangle {
@@ -19,20 +19,6 @@ component Caption inherits Text {
     font-weight: Theme.regular;
     letter-spacing: 0.5px;
     vertical-alignment: center;
-}
-
-// A text box that hands its text over on Enter or when it loses focus.
-component Field inherits TextField {
-    in property <string> value;
-    callback commit(string);
-    clearable: false;
-    height: 34px;
-    text: root.value;
-    changed value => { self.text = root.value; }
-    accepted(t) => { root.commit(t); }
-    changed has-focus => {
-        if !self.has-focus && self.text != root.value { root.commit(self.text); }
-    }
 }
 
 export component ToolBar inherits Rectangle {
@@ -86,14 +72,14 @@ export component ToolBar inherits Rectangle {
                 current: Edit.dots;
                 list-width: 150px;
                 tip: "Dotted: half as long again (.)";
-                picked(i) => { if i == 0 { Edit.toggle-dot(Edit.dots); } else if i != Edit.dots { Edit.toggle-dot(i); } root.done(); }
+                picked(i) => { Edit.set-dots(i); root.done(); }
             }
             Dropdown {
                 y: (parent.height - self.height) / 2;
                 width: 104px;
                 property <[int]> ns: [1, 3, 5, 6, 7, 9];
                 items: ["No tuplet", "Triplet", "5-tuplet", "6-tuplet", "7-tuplet", "9-tuplet"];
-                current: Edit.tuplet == 1 ? 0 : Edit.tuplet == 3 ? 1 : Edit.tuplet == 5 ? 2 : Edit.tuplet == 6 ? 3 : Edit.tuplet == 7 ? 4 : 5;
+                current: Edit.tuplet == 1 ? 0 : Edit.tuplet == 3 ? 1 : Edit.tuplet == 5 ? 2 : Edit.tuplet == 6 ? 3 : Edit.tuplet == 7 ? 4 : Edit.tuplet == 9 ? 5 : -1;
                 list-width: 150px;
                 tip: "Tuplets: a triplet is three in the time of two (T)";
                 picked(i) => { Edit.set-tuplet(self.ns[i]); root.done(); }
@@ -163,6 +149,7 @@ export component ToolBar inherits Rectangle {
             Field {
                 y: (parent.height - self.height) / 2;
                 width: 130px;
+                field: "text";
                 value: Edit.beat-text;
                 placeholder: "Text above";
                 commit(t) => { Edit.set-text(t); }
@@ -185,6 +172,7 @@ export component ToolBar inherits Rectangle {
             Field {
                 y: (parent.height - self.height) / 2;
                 width: 76px;
+                field: "tempo";
                 value: Edit.tempo;
                 placeholder: "♩ =";
                 commit(t) => { Edit.set-tempo(t); }
@@ -213,6 +201,7 @@ export component ToolBar inherits Rectangle {
             Field {
                 y: (parent.height - self.height) / 2;
                 width: 86px;
+                field: "endings";
                 value: Edit.endings;
                 placeholder: "Ending";
                 commit(t) => { Edit.set-endings(t); }
@@ -220,6 +209,7 @@ export component ToolBar inherits Rectangle {
             Field {
                 y: (parent.height - self.height) / 2;
                 width: 110px;
+                field: "marker";
                 value: Edit.marker;
                 placeholder: "Marker";
                 commit(t) => { Edit.set-marker(t); }

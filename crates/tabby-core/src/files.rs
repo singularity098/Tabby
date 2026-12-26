@@ -66,6 +66,28 @@ pub fn is_share_url(p: &Path) -> bool {
     })
 }
 
+/// `p` whole, its links followed: as it is written everywhere else
+/// (Windows' own answer starts with `\\?\`, which other programs and the
+/// file dialogs don't take).
+pub fn absolute(p: &Path) -> PathBuf {
+    let Ok(full) = std::fs::canonicalize(p) else {
+        return p.to_path_buf();
+    };
+    match full.to_str().and_then(plain).filter(|_| cfg!(windows)) {
+        Some(s) => PathBuf::from(s),
+        None => full,
+    }
+}
+
+/// A path without Windows' `\\?\` (None: it has none).
+fn plain(p: &str) -> Option<String> {
+    let rest = p.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => rest.get(1..2).filter(|c| *c == ":").map(|_| rest.into()),
+    }
+}
+
 /// Whether a path is on a network share.
 pub fn is_remote(p: &Path) -> bool {
     is_share_url(p) || share_url(p).is_some()
@@ -292,11 +314,48 @@ pub fn save_with_original(d: &Document, path: &Path, original: Option<&Original>
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let bytes = to_bytes(d, &name, original)?;
-    // Written beside it first, so a failure leaves the old file whole.
-    let tmp = path.with_extension(format!("{}.part", doc::extension(&name)));
-    std::fs::write(&tmp, &bytes).map_err(|e| anyhow!("can't write {}: {e}", path.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| anyhow!("can't write {}: {e}", path.display()))?;
-    Ok(())
+    write_whole(path, &bytes).map_err(|e| anyhow!("can't write {}: {e}", path.display()))
+}
+
+/// Writes a file whole: beside it first, then put in its place, so that a
+/// failure leaves the old one as it was (and nothing half written behind).
+/// A link's file is written, not the link replaced, and who may read a file
+/// stays as it was.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let real = linked
+        .then(|| std::fs::canonicalize(path).ok())
+        .flatten()
+        .unwrap_or_else(|| path.to_path_buf());
+    let mut tmp = real.clone().into_os_string();
+    tmp.push(".part");
+    let tmp = PathBuf::from(tmp);
+    let done = std::fs::write(&tmp, bytes).and_then(|()| {
+        #[cfg(unix)]
+        if let Ok(m) = std::fs::metadata(&real) {
+            let _ = std::fs::set_permissions(&tmp, m.permissions());
+        }
+        std::fs::rename(&tmp, &real)
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Where a song named `path` is saved: as typed when its extension says a
+/// format, else with `.gp5` after it ("Mr. Brownstone" has a full stop, not
+/// an extension).
+pub fn with_extension(path: &Path) -> PathBuf {
+    let ext = doc::extension(&path.to_string_lossy());
+    let known = path.extension().is_some()
+        && (kind(path) != Kind::Unknown || doc::WRITES.contains(&ext.as_str()));
+    if known {
+        return path.to_path_buf();
+    }
+    let mut p = path.as_os_str().to_os_string();
+    p.push(".gp5");
+    PathBuf::from(p)
 }
 
 /// The document written in the format `name`'s extension says, with the
@@ -333,8 +392,11 @@ pub fn suggest_name(d: &Document, opened: Option<&Path>, ext: &str) -> String {
     });
     let clean: String = stem
         .chars()
+        .filter(|c| !c.is_control())
         .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .collect();
+    let clean = clean.trim();
+    let clean = if clean.is_empty() { "Untitled" } else { clean };
     format!("{clean}.{ext}")
 }
 
@@ -380,6 +442,63 @@ mod tests {
             suggest_name(&d, Some(Path::new("/a/b.gpx")), "gp5"),
             "b.gp5"
         );
+    }
+
+    #[test]
+    fn windows_paths_are_written_plainly() {
+        let p = |s: &str| plain(s);
+        assert_eq!(p(r"\\?\C:\Tabs\a.gp5").as_deref(), Some(r"C:\Tabs\a.gp5"));
+        assert_eq!(p(r"\\?\UNC\nas\m\a").as_deref(), Some(r"\\nas\m\a"));
+        assert_eq!(p(r"\\?\Volume{1}\a"), None);
+        assert_eq!(p("/home/me/a.gp5"), None);
+        let dir = tempfile::tempdir().unwrap();
+        assert!(absolute(dir.path()).is_dir());
+        assert_eq!(absolute(Path::new("gone.gp5")), Path::new("gone.gp5"));
+    }
+
+    #[test]
+    fn names_keep_their_full_stops() {
+        for (typed, saved) in [
+            ("a/Song", "a/Song.gp5"),
+            ("a/Mr. Brownstone", "a/Mr. Brownstone.gp5"),
+            ("a/Song v1.2", "a/Song v1.2.gp5"),
+            ("a.b/Song", "a.b/Song.gp5"),
+            ("a/Song.GP5", "a/Song.GP5"),
+            ("a/Song.mid", "a/Song.mid"),
+            ("a/Song.txt", "a/Song.txt"),
+            ("a/Song.gp4", "a/Song.gp4"),
+        ] {
+            assert_eq!(with_extension(Path::new(typed)), Path::new(saved));
+        }
+        let mut d = Document::new();
+        d.info.title = "One\nTwo: \u{7}three".into();
+        assert_eq!(suggest_name(&d, None, "gp5"), "OneTwo_ three.gp5");
+        d.info.title = "\t".into();
+        assert_eq!(suggest_name(&d, None, "mid"), "Untitled.mid");
+    }
+
+    #[test]
+    fn writes_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        // Where it can't go: nothing half written stays behind.
+        let taken = dir.path().join("taken.gp5");
+        std::fs::create_dir_all(taken.join("full")).unwrap();
+        assert!(save(&Document::new(), &taken).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let real = dir.path().join("real.gp5");
+            let link = dir.path().join("link.gp5");
+            std::fs::write(&real, "old").unwrap();
+            std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            save(&Document::new(), &link).unwrap();
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert!(open(&real).is_ok());
+            let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]
@@ -623,6 +742,7 @@ fn list_archive(archive: &Path, inside: &str) -> Result<Vec<Entry>> {
 
 /// The most taken out of an archive beside the file asked for (the files
 /// it may need, such as a mini PSF's library).
+#[cfg(feature = "import")]
 const BESIDE_LIMIT: u64 = 128 << 20;
 
 /// A file on disk to read for `p`: `p` itself, or for a file in an

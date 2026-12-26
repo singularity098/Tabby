@@ -120,7 +120,8 @@ impl Original {
         let mut files = Vec::new();
         for n in names {
             // Only plain names: nothing that could climb out of a folder.
-            if n.is_empty() || n.contains(['/', '\\']) || n.starts_with('.') {
+            // (With a colon, Windows takes a name for another drive's.)
+            if n.is_empty() || n.contains(['/', '\\', ':']) || n.starts_with('.') {
                 continue;
             }
             let mut b = Vec::new();
@@ -144,9 +145,9 @@ impl Original {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for (n, d) in &self.files {
+            // (All of it: two tunes of one game can start alike.)
             n.hash(&mut h);
-            d.len().hash(&mut h);
-            d[..d.len().min(4096)].hash(&mut h);
+            d.hash(&mut h);
         }
         let dir = std::env::temp_dir()
             .join("tabby-original")
@@ -284,6 +285,18 @@ mod tests {
 
         let p = o.unpack().unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), o.files[0].1.as_slice());
+        // Files alike at the start (and as long) don't take each other's place.
+        let long = |end: u8| {
+            let mut data = vec![1u8; 9000];
+            data.push(end);
+            Original {
+                sub: None,
+                files: vec![("same.nsf".into(), Arc::new(data))],
+            }
+        };
+        let (a, b) = (long(1).unpack().unwrap(), long(2).unpack().unwrap());
+        assert_eq!(std::fs::read(a).unwrap().last(), Some(&1));
+        assert_eq!(std::fs::read(b).unwrap().last(), Some(&2));
         assert!(Original::playable("a.nsf") && !Original::playable("a.mid"));
         #[cfg(feature = "import")]
         assert!(!Original::playable("D_E1M1.mus") && !Original::playable("a.xmi"));

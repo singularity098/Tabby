@@ -184,7 +184,7 @@ pub fn read_gpif(xml: &[u8], format: &str) -> Result<Document> {
         info.notice = text(s, "Notices");
     }
 
-    let mut tempos: Vec<(usize, f64)> = Vec::new();
+    let mut tempos: Vec<(usize, f64, f64)> = Vec::new();
     if let Some(autos) = child(gpif, "MasterTrack").and_then(|m| child(m, "Automations")) {
         for a in autos.children().filter(|a| a.has_tag_name("Automation")) {
             if text(a, "Type") != "Tempo" {
@@ -203,7 +203,8 @@ pub fn read_gpif(xml: &[u8], format: &str) -> Result<Document> {
                 _ => 1.0,
             };
             let bar = text(a, "Bar").parse::<usize>().unwrap_or(0);
-            tempos.push((bar, bpm * per));
+            let at = text(a, "Position").parse::<f64>().unwrap_or(0.0);
+            tempos.push((bar, at, bpm * per));
         }
     }
 
@@ -313,7 +314,7 @@ pub fn read_gpif(xml: &[u8], format: &str) -> Result<Document> {
     // highest: checked against the notes' MIDI numbers where they have both.
     let (mut low_first, mut high_first) = (0, 0);
     let mut measures: Vec<MeasureHead> = Vec::new();
-    for (mi, mb) in masters.iter().enumerate() {
+    for mb in &masters {
         let (num, den) = text(*mb, "Time")
             .split_once('/')
             .and_then(|(a, b)| Some((a.trim().parse::<u8>().ok()?, b.trim().parse::<u8>().ok()?)))
@@ -350,10 +351,6 @@ pub fn read_gpif(xml: &[u8], format: &str) -> Result<Document> {
             }
         }
         m.swing = text(*mb, "TripletFeel").starts_with("Triplet8");
-        m.tempo = tempos.iter().rev().find(|t| t.0 == mi).map(|t| t.1);
-        if mi == 0 {
-            m.tempo = None;
-        }
 
         let bar_ids = numbers(&text(*mb, "Bars"));
         let mut staff = 0;
@@ -521,6 +518,9 @@ pub fn read_gpif(xml: &[u8], format: &str) -> Result<Document> {
                                 }
                             }
                             n.fx.tremolo = tremolo;
+                            if prop_on(props, "Tapped") {
+                                out.fx.technique = Technique::Tap;
+                            }
                             n.fx.left_finger = match text(*note, "LeftFingering").as_str() {
                                 "P" => 5,
                                 "I" => 1,
@@ -586,7 +586,9 @@ pub fn read_gpif(xml: &[u8], format: &str) -> Result<Document> {
             }
         }
     }
-    let tempo = tempos.iter().find(|t| t.0 == 0).map_or(120.0, |t| t.1);
+    let first = tempos.iter().position(|t| t.0 == 0 && t.1 < 0.5);
+    let tempo = first.map_or(120.0, |i| tempos.remove(i).2);
+    super::place_tempos(&mut measures, &tempos);
     Ok(Document {
         info,
         tempo,

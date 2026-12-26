@@ -51,9 +51,9 @@ impl<'a> R<'a> {
         Ok(n as usize)
     }
     fn text(b: &[u8]) -> String {
-        // Guitar Pro writes Windows' 8-bit encoding; Latin-1 is close.
+        // Guitar Pro writes Windows' 8-bit encoding.
         b.iter()
-            .map(|&c| c as char)
+            .map(|&c| super::from_1252(c))
             .collect::<String>()
             .trim_matches(|c: char| c == '\0' || c.is_whitespace())
             .to_string()
@@ -494,8 +494,9 @@ pub fn read(data: &[u8]) -> Result<Document> {
         r.skip(6)?;
         *p = (
             program,
-            (volume as u32 * 127 / 16) as u8,
-            (pan as u32 * 127 / 16).min(127) as u8,
+            // (Eighths of MIDI's: 8 is the middle, 64.)
+            (volume as u32 * 8).min(127) as u8,
+            (pan as u32 * 8).min(127) as u8,
         );
     }
     if v5 {
@@ -622,14 +623,17 @@ pub fn read(data: &[u8]) -> Result<Document> {
 
     let voices = if v5 { 2 } else { 1 };
     let mut complete = n_measures;
+    let mut tempos: Vec<(usize, f64, f64)> = Vec::new();
+    // The fret last played on each string of each track, in either voice.
+    let mut frets = vec![[[None::<u8>; 7]; 2]; tracks.len()];
     for mi in 0..n_measures {
         let result = (|| -> Result<()> {
             for ti in 0..tracks.len() {
                 let n_strings = tracks[ti].strings.len();
                 let mut bar = Bar { voices: Vec::new() };
-                for _ in 0..voices {
+                for vi in 0..voices {
                     let beats = g.r.count(10_000, "beats in a bar")?;
-                    let mut voice = Vec::with_capacity(beats);
+                    let mut voice: Vec<Beat> = Vec::with_capacity(beats);
                     for _ in 0..beats {
                         let flags = g.r.u8()?;
                         if flags & 0x40 != 0 {
@@ -661,11 +665,9 @@ pub fn read(data: &[u8]) -> Result<Document> {
                         }
                         if flags & 0x10 != 0 {
                             if let Some(bpm) = g.mix_table()? {
-                                // Tempo changes are kept at the start of
-                                // their bar.
-                                if measures[mi].tempo.is_none() {
-                                    measures[mi].tempo = Some(bpm as f64);
-                                }
+                                let at: u32 = voice.iter().map(|b| b.dur.ticks()).sum();
+                                let len = measures[mi].ticks().max(1);
+                                tempos.push((mi, at as f64 / len as f64, bpm as f64));
                             }
                         }
                         let bits = g.r.u8()?;
@@ -675,7 +677,16 @@ pub fn read(data: &[u8]) -> Result<Document> {
                             }
                             let su = s as usize;
                             let string = n_strings.saturating_sub(su) as u8;
-                            let note = g.note(string)?;
+                            let mut note = g.note(string)?;
+                            // A tied note's fret isn't always in the file:
+                            // it is the one of the note it holds.
+                            let f = &mut frets[ti];
+                            if note.tie {
+                                if let Some(at) = f[vi][su - 1].or(f[1 - vi][su - 1]) {
+                                    note.fret = at;
+                                }
+                            }
+                            f[vi][su - 1] = Some(note.fret);
                             if su <= n_strings {
                                 beat.notes.push(note);
                             }
@@ -712,6 +723,7 @@ pub fn read(data: &[u8]) -> Result<Document> {
         }
     }
     measures.truncate(complete);
+    super::place_tempos(&mut measures, &tempos);
     for t in &mut tracks {
         t.bars.truncate(complete);
     }

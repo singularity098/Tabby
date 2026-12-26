@@ -47,9 +47,11 @@ import kotlinx.coroutines.delay
 
 /** What only the activity can do: pick and write documents, and files. */
 interface Host {
+    fun newSong()
     fun openFile()
     fun importFile()
-    fun save()
+    /** Saves (asking where, if it isn't in a file yet), and once saved does `then`. */
+    fun save(then: () -> Unit = {})
     fun saveAs(ext: String)
     /** Adds one SoundFont file (copied into the app's own folder). */
     fun chooseSoundfont()
@@ -112,7 +114,7 @@ fun TabbyRoot(model: Model, host: Host) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(TabbyBackground).safeDrawingPadding()) {
+    Box(Modifier.fillMaxSize().leavesTyping().background(TabbyBackground).safeDrawingPadding()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(
                 model,
@@ -219,8 +221,9 @@ fun TabbyRoot(model: Model, host: Host) {
                         action()
                     }) { Text("Don't save", color = look.textDim) }
                     TextButton(onClick = {
+                        // Then on with what was asked for, once it is saved.
                         model.pending = null
-                        host.save()
+                        host.save(action)
                     }) { Text("Save", color = look.accent) }
                 }
             },
@@ -268,7 +271,7 @@ private fun TopBar(model: Model, host: Host, onSaveAs: () -> Unit, onFiles: () -
             modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            TopButton("New") { model.guard { model.act("new") } }
+            TopButton("New") { host.newSong() }
             TopButton("Open") { host.openFile() }
             TopButton("Import") { host.importFile() }
             TopButton("Save") { host.save() }
@@ -565,9 +568,17 @@ private fun LibraryFolders(model: Model, host: Host) {
         }
     }
     if (model.library.isEmpty()) Text("None yet: the browser starts in your shared storage.", color = TextFaint, fontSize = 12.sp)
-    Field("", "Add a folder: ~/Tabs", Modifier.fillMaxWidth()) {
+    // (One that isn't a folder stays typed, to put right.)
+    var adding by remember { mutableStateOf("") }
+    Field(adding, "Add a folder: ~/Tabs", Modifier.fillMaxWidth()) {
+        adding = it
         if (it.isNotBlank()) {
-            if (engine.libraryAdd(untilde(it, host.storageRoot()))) model.refreshLibrary() else model.toast = "${it.trim()} isn't a folder"
+            if (engine.libraryAdd(untilde(it, host.storageRoot()))) {
+                adding = ""
+                model.refreshLibrary()
+            } else {
+                model.toast = "${it.trim()} isn't a folder"
+            }
         }
     }
     ToolButton("Add a folder…", modifier = Modifier.fillMaxWidth()) { host.chooseLibraryFolder() }
@@ -593,7 +604,7 @@ private fun DetailsDialog(model: Model, onClose: () -> Unit) {
                     Triple("Copyright", "copyright", p.copyright),
                 )) {
                     Label(label)
-                    Field(value, modifier = Modifier.fillMaxWidth()) { model.act("info", 0, "$field=$it") }
+                    Field(value, modifier = Modifier.fillMaxWidth()) { if (it != value) model.act("info", 0, "$field=$it") }
                 }
                 if (p.format.isNotEmpty()) Text("Read from: ${p.format}", color = TextFaint, fontSize = 12.sp)
             }

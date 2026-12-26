@@ -347,6 +347,7 @@ export component MainWindow inherits Window {
     if Files.info-shown: InfoDialog {
         width: root.width;
         height: root.height;
+        closed => { root.focus-tab(); }
     }
 
     if About.shown: AboutDialog {

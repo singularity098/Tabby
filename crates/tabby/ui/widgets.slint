@@ -4,6 +4,7 @@ import { ScrollView } from "scrollview.slint";
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, Tips } from "tooltip.slint";
+import { Edit } from "state.slint";
 
 export { Tip, Tips }
 
@@ -552,4 +553,43 @@ export component ToolButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
     Tip { text: root.tip; hover: touch.has-hover; pressed: touch.pressed; }
+}
+
+// A text box that hands its text over on Enter or when it loses focus.
+// `field` names it: the text belongs to where the cursor was when it was
+// gone into, wherever a click or the playing has moved it since.
+export component Field inherits TextField {
+    in property <string> value;
+    in property <string> field;
+    callback commit(string);
+    // Typed in since it was last handed over, and what it held then.
+    property <bool> dirty;
+    property <string> began;
+    clearable: false;
+    height: 34px;
+    text: root.value;
+    function hand-over() {
+        if root.dirty {
+            root.dirty = false;
+            if root.text != root.began { root.commit(root.text); }
+        }
+        // (Not taken, it goes back to what it was.)
+        root.text = root.value;
+        root.began = root.value;
+    }
+    changed value => { if !root.dirty && !root.has-focus { root.text = root.value; } }
+    edited => { root.dirty = true; }
+    accepted => { root.hand-over(); Edit.typing(root.field); }
+    escape => { root.dirty = false; root.text = root.value; Edit.leave-field(); }
+    changed has-focus => {
+        if root.has-focus {
+            root.began = root.text;
+            Edit.typing-in = root.field;
+            Edit.typing(root.field);
+        } else {
+            if Edit.typing-in == root.field { Edit.typing-in = ""; }
+            root.hand-over();
+            Edit.left-typing(root.field);
+        }
+    }
 }

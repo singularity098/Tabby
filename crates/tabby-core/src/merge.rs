@@ -36,7 +36,12 @@ fn notes_of(doc: &Document, i: usize) -> Vec<Note> {
         for voice in &bar.voices {
             let mut pos = bar_start;
             for beat in voice {
-                let len = beat.dur.ticks();
+                // What doesn't fit in the bar isn't played.
+                let left = (bar_start + head.ticks()).saturating_sub(pos);
+                if left == 0 {
+                    break;
+                }
+                let len = beat.dur.ticks().min(left);
                 for n in &beat.notes {
                     if n.fx.dead && !t.drums {
                         continue;

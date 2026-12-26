@@ -100,7 +100,7 @@ pub struct Sounding {
     pub dead: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Performance {
     /// In time order.
     pub events: Vec<Event>,
@@ -222,21 +222,32 @@ pub fn perform(doc: &Document) -> Performance {
     // Where each bar played starts, in ticks, and the tempo map.
     let mut starts = Vec::with_capacity(order.len());
     let mut tick = 0u64;
-    let mut points = vec![(0u64, 0.0, doc.tempo.max(1.0))];
     let mut bpm = doc.tempo.max(1.0);
+    let mut points = vec![(0u64, 0.0, bpm)];
+    // Each bar's own tempo: a repeat that goes back over a tempo change is
+    // played as the bars it goes back to are written, not at the tempo it
+    // comes from.
+    let mut written = bpm;
+    let tempos: Vec<f64> = doc
+        .measures
+        .iter()
+        .map(|h| {
+            written = h.tempo.filter(|&t| t > 0.0).unwrap_or(written);
+            written
+        })
+        .collect();
     for &m in &order {
         let head = &doc.measures[m];
-        if let Some(t) = head.tempo {
-            if (t - bpm).abs() > 1e-9 && t > 0.0 {
-                let &(t0, ms0, b0) = points.last().unwrap();
-                let ms = ms0 + (tick - t0) as f64 / PPQ as f64 * 60_000.0 / b0;
-                if tick == t0 {
-                    points.last_mut().unwrap().2 = t;
-                } else {
-                    points.push((tick, ms, t));
-                }
-                bpm = t;
+        let t = tempos[m];
+        if (t - bpm).abs() > 1e-9 {
+            let &(t0, ms0, b0) = points.last().unwrap();
+            let ms = ms0 + (tick - t0) as f64 / PPQ as f64 * 60_000.0 / b0;
+            if tick == t0 {
+                points.last_mut().unwrap().2 = t;
+            } else {
+                points.push((tick, ms, t));
             }
+            bpm = t;
         }
         starts.push(tick);
         tick += head.ticks() as u64;
@@ -323,55 +334,60 @@ pub fn perform(doc: &Document) -> Performance {
             });
         }
     }
+    // At the same moment: note offs before note ons, so a note struck
+    // again isn't cut by the end of the one before; and the bends of the
+    // notes before, then the pitch the notes struck now start from (a bent
+    // one's over its chord's), so a bend isn't carried into the next note.
+    const OFF: u8 = 0;
+    const SETUP: u8 = 1;
+    const UNBENT: u8 = 2;
+    const BENT: u8 = 3;
+    const ON: u8 = 4;
+    let mut events: Vec<(u8, Event)> = events.into_iter().map(|e| (SETUP, e)).collect();
     for n in &perf.notes {
         let ch = chans[n.track];
-        let bent = !n.bends.is_empty();
-        if bent || ch != 9 {
-            // Each note starts from its own pitch.
-            events.push(Event {
-                ms: n.start_ms - 0.001,
-                track: n.track,
-                msg: Msg::PitchBend { ch, value: 0 },
-            });
-        }
-        events.push(Event {
-            ms: n.start_ms,
-            track: n.track,
-            msg: Msg::NoteOn {
+        let track = n.track;
+        let bend = |ms: f64, semis: f64| Event {
+            ms,
+            track,
+            msg: Msg::PitchBend {
                 ch,
-                key: n.key,
-                vel: n.velocity.clamp(1, 127),
+                value: (semis / 12.0 * 8191.0).round().clamp(-8192.0, 8191.0) as i16,
             },
-        });
-        for &(ms, semis) in &n.bends {
-            events.push(Event {
-                ms,
-                track: n.track,
-                msg: Msg::PitchBend {
-                    ch,
-                    value: (semis / 12.0 * 8191.0).round().clamp(-8192.0, 8191.0) as i16,
-                },
-            });
+        };
+        // Each note starts from its own pitch.
+        let from = n.bends.iter().rfind(|b| b.0 <= n.start_ms);
+        match from {
+            Some(b) => events.push((BENT, bend(n.start_ms, b.1))),
+            None if ch != 9 => events.push((UNBENT, bend(n.start_ms, 0.0))),
+            None => {}
         }
-        events.push(Event {
-            ms: n.end_ms.max(n.start_ms + 1.0),
-            track: n.track,
-            msg: Msg::NoteOff { ch, key: n.key },
-        });
+        events.push((
+            ON,
+            Event {
+                ms: n.start_ms,
+                track,
+                msg: Msg::NoteOn {
+                    ch,
+                    key: n.key,
+                    vel: n.velocity.clamp(1, 127),
+                },
+            },
+        ));
+        for &(ms, semis) in n.bends.iter().filter(|b| b.0 > n.start_ms) {
+            events.push((SETUP, bend(ms, semis)));
+        }
+        events.push((
+            OFF,
+            Event {
+                ms: n.end_ms.max(n.start_ms + 1.0),
+                track,
+                msg: Msg::NoteOff { ch, key: n.key },
+            },
+        ));
     }
-    // Note offs before note ons at the same moment, so a note struck again
-    // isn't cut by the end of the one before.
-    events.sort_by(|a, b| {
-        a.ms.total_cmp(&b.ms).then_with(|| {
-            let rank = |m: &Msg| match m {
-                Msg::NoteOff { .. } => 0,
-                Msg::NoteOn { .. } => 2,
-                _ => 1,
-            };
-            rank(&a.msg).cmp(&rank(&b.msg))
-        })
-    });
-    perf.events = events;
+    events.sort_by(|a, b| a.1.ms.total_cmp(&b.1.ms).then(a.0.cmp(&b.0)));
+    perf.events = events.into_iter().map(|e| e.1).collect();
     perf
 }
 
@@ -455,9 +471,30 @@ fn play_track(
                             written_end[s] = end_ms;
                             let prev = &mut perf.notes[i];
                             prev.end_ms = prev.end_ms.max(end_ms);
-                            if let Some(b) = &n.fx.bend {
-                                add_bend(prev, b, start_ms, end_ms);
+                            if track.drums {
+                                continue;
                             }
+                            // What the held part of the note does.
+                            let glides = prev.bends.pop_if(|b| b.1 == f64::MAX).is_some();
+                            if let Some(b) = &n.fx.bend {
+                                prev.bends.retain(|b| b.0 < start_ms);
+                                prev.bends.extend(bend_curve(b, start_ms, end_ms));
+                            }
+                            if n.fx.vibrato {
+                                add_curve(prev, vibrato(start_ms, end_ms, 0.25));
+                            }
+                            match n.fx.slide {
+                                Slide::OutDown => {
+                                    add_curve(prev, slide_out(start_ms, end_ms, -5.0))
+                                }
+                                Slide::OutUp => add_curve(prev, slide_out(start_ms, end_ms, 5.0)),
+                                _ => {}
+                            }
+                            let slides = matches!(n.fx.slide, Slide::Legato | Slide::Shift);
+                            if glides || slides {
+                                prev.bends.push((0.0, f64::MAX));
+                            }
+                            legato_next[s] |= n.fx.hammer || slides;
                             continue;
                         }
                     }
@@ -509,11 +546,12 @@ fn play_track(
                     if let Some(g) = n.fx.grace {
                         let glen =
                             super::Duration::new(g.base.clamp(8, 64)).ticks() as f64 * ms_per_tick;
-                        let (gs, ge) = if g.on_beat {
+                        // (The song's first beat has nothing before it.)
+                        let (gs, ge) = if g.on_beat || note_start < glen {
                             main_start = note_start + glen.min(span / 2.0);
                             (note_start, main_start)
                         } else {
-                            ((note_start - glen).max(0.0), note_start)
+                            (note_start - glen, note_start)
                         };
                         let gk = if track.drums {
                             g.fret
@@ -548,6 +586,8 @@ fn play_track(
                             .max(15.0);
                         let mut t = main_start;
                         let mut alt = false;
+                        // (Struck once at least, however short.)
+                        let note_end = note_end.max(main_start + 2.0);
                         while t < note_end - 1.0 {
                             let k2 = match (n.fx.trill, alt) {
                                 (Some((f, _)), true) => {
@@ -592,19 +632,25 @@ fn play_track(
                     };
                     if !track.drums {
                         if let Some(b) = &n.fx.bend {
-                            add_bend(&mut sounding, b, main_start, note_end);
+                            add_curve(&mut sounding, bend_curve(b, main_start, note_end));
                         }
                         if let Some(b) = &beat.fx.tremolo_bar {
-                            add_bend(&mut sounding, b, main_start, note_end);
+                            add_curve(&mut sounding, bend_curve(b, main_start, note_end));
                         }
                         if n.fx.vibrato {
-                            add_vibrato(&mut sounding, main_start, note_end, 0.25);
+                            add_curve(&mut sounding, vibrato(main_start, note_end, 0.25));
                         }
+                        let (from, to) = (sounding.start_ms, sounding.end_ms);
+                        let sixteenth = PPQ as f64 / 4.0 * ms_per_tick;
                         match n.fx.slide {
-                            Slide::InBelow => slide_in(&mut sounding, -3.0, ms_per_tick),
-                            Slide::InAbove => slide_in(&mut sounding, 3.0, ms_per_tick),
-                            Slide::OutDown => slide_out(&mut sounding, -5.0),
-                            Slide::OutUp => slide_out(&mut sounding, 5.0),
+                            Slide::InBelow => {
+                                add_curve(&mut sounding, slide_in(from, to, -3.0, sixteenth))
+                            }
+                            Slide::InAbove => {
+                                add_curve(&mut sounding, slide_in(from, to, 3.0, sixteenth))
+                            }
+                            Slide::OutDown => add_curve(&mut sounding, slide_out(from, to, -5.0)),
+                            Slide::OutUp => add_curve(&mut sounding, slide_out(from, to, 5.0)),
                             _ => {}
                         }
                     }
@@ -623,9 +669,13 @@ fn play_track(
                             let next_start = perf.notes[idx].start_ms;
                             let p = &mut perf.notes[prev];
                             let from = (p.end_ms - (p.end_ms - p.start_ms) * 0.4).max(p.start_ms);
+                            // From wherever a bend has left it.
+                            let was = level(&p.bends, from);
+                            p.bends.retain(|b| b.0 < from);
                             for i in 0..=8 {
                                 let f = i as f64 / 8.0;
-                                p.bends.push((from + (p.end_ms - from) * f, target * f));
+                                let at = was + (target - was) * f;
+                                p.bends.push((from + (p.end_ms - from) * f, at));
                             }
                             // The slide reaches the note: no new attack if legato.
                             p.end_ms = p.end_ms.max(next_start);
@@ -650,37 +700,76 @@ fn play_track(
     }
 }
 
-fn add_bend(n: &mut Sounding, b: &Bend, start: f64, end: f64) {
-    let steps = 16;
-    for i in 0..=steps {
-        let f = i as f64 / steps as f64;
-        n.bends.push((start + (end - start) * f, b.semitones_at(f)));
+/// A pitch curve: (ms, semitones), in order.
+type Curve = Vec<(f64, f64)>;
+
+/// How far a curve bends at `ms`: straight from point to point, holding its
+/// last; nothing before its first.
+fn level(c: &[(f64, f64)], ms: f64) -> f64 {
+    let i = c.partition_point(|p| p.0 <= ms);
+    match (i.checked_sub(1).map(|k| c[k]), c.get(i)) {
+        (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (ms - a.0) / (b.0 - a.0).max(1e-9),
+        (Some(a), None) => a.1,
+        (None, _) => 0.0,
     }
 }
 
-fn add_vibrato(n: &mut Sounding, start: f64, end: f64, depth: f64) {
+/// Bends a note by `c` on top of what it does already (vibrato on a bent
+/// note wavers about the pitch it is bent to).
+fn add_curve(n: &mut Sounding, c: Curve) {
+    if n.bends.is_empty() {
+        n.bends = c;
+        return;
+    }
+    let mut times: Vec<f64> = n.bends.iter().chain(&c).map(|p| p.0).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    n.bends = times
+        .into_iter()
+        .map(|t| (t, level(&n.bends, t) + level(&c, t)))
+        .collect();
+}
+
+fn bend_curve(b: &Bend, start: f64, end: f64) -> Curve {
+    let steps = 16;
+    (0..=steps)
+        .map(|i| {
+            let f = i as f64 / steps as f64;
+            (start + (end - start) * f, b.semitones_at(f))
+        })
+        .collect()
+}
+
+fn vibrato(start: f64, end: f64, depth: f64) -> Curve {
+    let mut out = Vec::new();
     let mut t = start + 60.0;
     while t < end {
-        let phase = (t - start) / 1000.0 * 5.5 * std::f64::consts::TAU;
-        n.bends.push((t, depth * phase.sin()));
+        let phase = (t - start - 60.0) / 1000.0 * 5.5 * std::f64::consts::TAU;
+        out.push((t, depth * phase.sin()));
         t += 20.0;
     }
+    out.push((end.max(start), 0.0));
+    out
 }
 
-fn slide_in(n: &mut Sounding, from: f64, ms_per_tick: f64) {
-    let len = (PPQ as f64 / 4.0 * ms_per_tick).min((n.end_ms - n.start_ms) / 2.0);
-    for i in 0..=6 {
-        let f = i as f64 / 6.0;
-        n.bends.insert(i, (n.start_ms + len * f, from * (1.0 - f)));
-    }
+fn slide_in(start: f64, end: f64, from: f64, len: f64) -> Curve {
+    let len = len.min((end - start) / 2.0);
+    (0..=6)
+        .map(|i| {
+            let f = i as f64 / 6.0;
+            (start + len * f, from * (1.0 - f))
+        })
+        .collect()
 }
 
-fn slide_out(n: &mut Sounding, to: f64) {
-    let from = n.start_ms + (n.end_ms - n.start_ms) * 0.6;
-    for i in 0..=6 {
-        let f = i as f64 / 6.0;
-        n.bends.push((from + (n.end_ms - from) * f, to * f));
-    }
+fn slide_out(start: f64, end: f64, to: f64) -> Curve {
+    let from = start + (end - start) * 0.6;
+    (0..=6)
+        .map(|i| {
+            let f = i as f64 / 6.0;
+            (from + (end - from) * f, to * f)
+        })
+        .collect()
 }
 
 /// The song as notes in milliseconds (see [`Document::to_song`]).
@@ -883,5 +972,131 @@ mod tests {
             .events
             .iter()
             .any(|e| matches!(e.msg, Msg::PitchBend { value, .. } if value > 1000)));
+    }
+
+    /// The pitch bend in force when each note is struck, in semitones.
+    fn bent_at_starts(p: &Performance) -> Vec<f64> {
+        let mut now = 0.0;
+        let mut out = Vec::new();
+        for e in &p.events {
+            match e.msg {
+                Msg::PitchBend { value, .. } => now = value as f64 / 8191.0 * 12.0,
+                Msg::NoteOn { .. } => out.push((now * 10.0_f64).round() / 10.0),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// A bend or slide ends with its note: the next starts at its own pitch.
+    #[test]
+    fn a_bend_is_not_carried_into_the_next_note() {
+        let next = || {
+            vec![
+                beat(4, vec![Note::new(2, 7)]),
+                beat(4, vec![Note::new(3, 5)]),
+            ]
+        };
+        let mut up = Note::new(2, 5);
+        up.fx.bend = Some(Bend::up(100));
+        let mut shift = Note::new(2, 5);
+        shift.fx.slide = Slide::Shift;
+        let mut out = Note::new(2, 5);
+        out.fx.slide = Slide::OutDown;
+        for n in [up, shift, out] {
+            let mut beats = vec![beat(4, vec![n])];
+            beats.extend(next());
+            let p = perform(&doc_with(beats));
+            assert_eq!(bent_at_starts(&p), vec![0.0, 0.0, 0.0]);
+        }
+        // One bent before it is struck starts bent, in a chord too.
+        let mut pre = Note::new(2, 5);
+        pre.fx.bend = Some(Bend::release(100));
+        let p = perform(&doc_with(vec![beat(
+            4,
+            vec![Note::new(1, 5), pre, Note::new(3, 5)],
+        )]));
+        assert_eq!(bent_at_starts(&p), vec![2.0, 2.0, 2.0]);
+    }
+
+    /// A repeat goes back to the tempo the bar is written at.
+    #[test]
+    fn a_repeat_goes_back_to_the_bars_tempo() {
+        let mut d = Document::new();
+        d.measures[1].tempo = Some(240.0);
+        d.measures[1].repeat_close = 1;
+        let p = perform(&d);
+        let ms: Vec<(usize, f64)> = p
+            .bars
+            .iter()
+            .take(5)
+            .map(|b| (b.measure, (b.end_ms - b.start_ms).round()))
+            .collect();
+        assert_eq!(
+            ms,
+            vec![
+                (0, 2000.0),
+                (1, 1000.0),
+                (0, 2000.0),
+                (1, 1000.0),
+                (2, 1000.0)
+            ]
+        );
+    }
+
+    /// A grace note on the song's first beat is heard, and a trill too
+    /// short to repeat is struck once.
+    #[test]
+    fn very_short_notes_are_still_struck() {
+        let mut g = Note::new(2, 5);
+        g.fx.grace = Some(Grace {
+            fret: 3,
+            base: 32,
+            dead: false,
+            on_beat: false,
+            transition: 0,
+        });
+        let p = perform(&doc_with(vec![beat(4, vec![g])]));
+        assert_eq!(p.notes.len(), 2);
+        assert!(p.notes.iter().all(|n| n.end_ms > n.start_ms + 10.0));
+        let mut t = Note::new(2, 5);
+        t.fx.trill = Some((7, 16));
+        t.fx.staccato = true;
+        let mut d = doc_with(vec![Beat {
+            dur: Duration::new(64).tuplet(9, 8),
+            notes: vec![t],
+            ..Default::default()
+        }]);
+        d.tempo = 1000.0;
+        assert!(!perform(&d).notes.is_empty());
+    }
+
+    /// Vibrato on a bent note wavers about the bent pitch, held over into a
+    /// tied note too, and a slide from the tied note glides.
+    #[test]
+    fn effects_add_up_and_reach_tied_notes() {
+        let mut a = Note::new(2, 5);
+        a.fx.bend = Some(Bend::up(100));
+        a.fx.vibrato = true;
+        let mut held = Note::new(2, 5);
+        held.tie = true;
+        held.fx.vibrato = true;
+        held.fx.slide = Slide::Shift;
+        let p = perform(&doc_with(vec![
+            beat(4, vec![a]),
+            beat(4, vec![held]),
+            beat(4, vec![Note::new(2, 10)]),
+        ]));
+        assert_eq!(p.notes.len(), 2);
+        let b = &p.notes[0].bends;
+        assert!(b.windows(2).all(|w| w[0].0 <= w[1].0), "{b:?}");
+        // Up by the first quarter of the first note; the glide is the last
+        // two fifths of both.
+        for (ms, v) in b.iter().filter(|b| (150.0..590.0).contains(&b.0)) {
+            assert!((v - 2.0).abs() < 0.3, "{v} at {ms}");
+        }
+        assert!(b.iter().any(|b| b.0 > 510.0 && b.0 < 590.0 && b.1 != 2.0));
+        assert_eq!(b.last().unwrap(), &(1000.0, 5.0));
+        assert!(p.notes[1].legato);
     }
 }

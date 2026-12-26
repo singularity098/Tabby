@@ -48,17 +48,23 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -314,65 +320,150 @@ fun Choice(items: List<String>, current: Int, placeholder: String = "–", enabl
     }
 }
 
+/** The text box being typed in, if there is one: a press outside it leaves it first (see [leavesTyping]). */
+class Typing {
+    internal var box: TypedText? = null
+}
+
+val LocalTyping = staticCompositionLocalOf { Typing() }
+
+/**
+ * A press anywhere in this but on the text box being typed in hands its
+ * text over and leaves it, before what was pressed does anything: a tap on
+ * another beat, or on Save. (Compose leaves a box only for another box.)
+ */
+@Composable
+fun Modifier.leavesTyping(): Modifier {
+    val typing = LocalTyping.current
+    val focus = LocalFocusManager.current
+    return pointerInput(typing, focus) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                val box = typing.box ?: continue
+                if (e.type == PointerEventType.Press && e.changes.none { box.bounds.contains(it.position) }) {
+                    box.handOver()
+                    focus.clearFocus()
+                }
+            }
+        }
+    }
+}
+
+/** What is typed in a text box, till it is handed over: on Done, or when the box is left. */
+internal class TypedText(value: String) {
+    var text by mutableStateOf(value)
+    var focused by mutableStateOf(false)
+    /** Counts the times it was handed over: the box then shows what was made of it. */
+    var handed by mutableStateOf(0)
+    /** Typed in since, and what it held before. */
+    var changed = false
+    private var before = value
+    var bounds = Rect.Zero
+    var onStart: () -> Unit = {}
+    var onCommit: (String) -> Unit = {}
+
+    fun type(t: String) {
+        text = t
+        changed = true
+    }
+
+    fun handOver() {
+        if (!changed) return
+        changed = false
+        if (text != before) onCommit(text)
+        before = text
+        handed++
+    }
+
+    fun focus(on: Boolean, typing: Typing) {
+        if (on == focused) return
+        focused = on
+        if (on) {
+            before = text
+            typing.box = this
+            onStart()
+        } else {
+            leave(typing)
+        }
+    }
+
+    fun leave(typing: Typing) {
+        if (typing.box === this) typing.box = null
+        handOver()
+    }
+}
+
+/** What is typed in a box showing `value`, handed over too if the box goes away (its dialog closed). */
+@Composable
+private fun rememberTyped(value: String, onStart: () -> Unit, onCommit: (String) -> Unit): TypedText {
+    val typing = LocalTyping.current
+    val t = remember { TypedText(value) }
+    t.onStart = onStart
+    t.onCommit = onCommit
+    LaunchedEffect(value, t.handed, t.focused) { if (!t.changed && !t.focused) t.text = value }
+    DisposableEffect(t) { onDispose { t.leave(typing) } }
+    return t
+}
+
 /** A text box that hands its text over on Done or when it loses focus. */
 @Composable
-fun Field(value: String, placeholder: String = "", modifier: Modifier = Modifier, onCommit: (String) -> Unit) {
+fun Field(value: String, placeholder: String = "", modifier: Modifier = Modifier, onStart: () -> Unit = {}, onCommit: (String) -> Unit) {
     val look = LocalLook.current
-    var text by remember { mutableStateOf(value) }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(value) { if (!focused) text = value }
+    val focus = LocalFocusManager.current
+    val typing = LocalTyping.current
+    val t = rememberTyped(value, onStart, onCommit)
     OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
+        value = t.text,
+        onValueChange = { t.type(it) },
         singleLine = true,
         placeholder = { Text(placeholder, color = TextFaint, fontSize = 14.sp) },
         textStyle = androidx.compose.ui.text.TextStyle(color = look.text, fontSize = 14.sp),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onCommit(text) }),
+        keyboardActions = KeyboardActions(onDone = {
+            t.handOver()
+            focus.clearFocus()
+        }),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = look.paintB,
             unfocusedBorderColor = BorderStrong,
             cursorColor = look.paintB,
         ),
-        modifier = modifier.onFocusChanged {
-            if (focused && !it.isFocused && text != value) onCommit(text)
-            focused = it.isFocused
-        },
+        modifier = modifier
+            .onGloballyPositioned { t.bounds = it.boundsInRoot() }
+            .onFocusChanged { t.focus(it.isFocused, typing) },
     )
 }
 
 /** A short text box, as tall as the buttons beside it (for the edit banner). */
 @Composable
-fun CompactField(value: String, placeholder: String = "", modifier: Modifier = Modifier, onCommit: (String) -> Unit) {
+fun CompactField(value: String, placeholder: String = "", modifier: Modifier = Modifier, onStart: () -> Unit = {}, onCommit: (String) -> Unit) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    var text by remember { mutableStateOf(value) }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(value) { if (!focused) text = value }
+    val typing = LocalTyping.current
+    val t = rememberTyped(value, onStart, onCommit)
     val shape = RoundedCornerShape(10.dp)
     BasicTextField(
-        value = text,
-        onValueChange = { text = it },
+        value = t.text,
+        onValueChange = { t.type(it) },
         singleLine = true,
         textStyle = androidx.compose.ui.text.TextStyle(color = look.text, fontSize = 14.sp),
         cursorBrush = SolidColor(look.paintB),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = {
-            onCommit(text)
+            t.handOver()
             focus.clearFocus()
         }),
         modifier = modifier
             .height(38.dp)
             .clip(shape)
             .background(Surface2)
-            .border(1.dp, if (focused) look.paintB else BorderStrong, shape)
-            .onFocusChanged {
-                if (focused && !it.isFocused && text != value) onCommit(text)
-                focused = it.isFocused
-            },
+            .border(1.dp, if (t.focused) look.paintB else BorderStrong, shape)
+            .onGloballyPositioned { t.bounds = it.boundsInRoot() }
+            .onFocusChanged { t.focus(it.isFocused, typing) },
         decorationBox = { inner ->
             Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) Text(placeholder, color = TextFaint, fontSize = 14.sp, maxLines = 1)
+                if (t.text.isEmpty()) Text(placeholder, color = TextFaint, fontSize = 14.sp, maxLines = 1)
                 inner()
             }
         },

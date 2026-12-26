@@ -25,7 +25,13 @@ pub fn hand_over(dir: &Path, paths: &[PathBuf]) -> bool {
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut msg = format!("{token}\n");
     for p in paths {
-        msg.push_str(&encode(&cwd.join(p)));
+        // (A network share's URL is whole as it is.)
+        let whole = if tabby_core::files::is_share_url(p) {
+            p.clone()
+        } else {
+            cwd.join(p)
+        };
+        msg.push_str(&encode(&whole));
         msg.push('\n');
     }
     msg.push('\n');

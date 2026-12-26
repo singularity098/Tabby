@@ -118,9 +118,7 @@ fun EditBanner(model: Model, onTrack: () -> Unit, onSong: () -> Unit, modifier: 
                 bases.indexOf(p.base.toInt()),
                 modifier = Modifier.width(96.dp),
             ) { model.act("base", bases[it]) }
-            Choice(listOf("No dot", "Dotted", "Double dot"), p.dots.toInt(), modifier = Modifier.width(100.dp)) {
-                if (it == 0) model.act("dot", p.dots.toInt()) else if (it != p.dots.toInt()) model.act("dot", it)
-            }
+            Choice(listOf("No dot", "Dotted", "Double dot"), p.dots.toInt(), modifier = Modifier.width(100.dp)) { model.act("dots", it) }
             val tuplets = listOf(1, 3, 5, 6, 7, 9)
             Choice(
                 listOf("No tuplet", "Triplet", "5-tuplet", "6-tuplet", "7-tuplet", "9-tuplet"),
@@ -151,7 +149,7 @@ fun EditBanner(model: Model, onTrack: () -> Unit, onSong: () -> Unit, modifier: 
 
             // The beat.
             Caption("BEAT")
-            CompactField(p.beatText, "Text above", Modifier.width(130.dp)) { model.act("text", 0, it) }
+            CompactField(p.beatText, "Text above", Modifier.width(130.dp), onStart = { model.typing("text") }) { model.act("text", 0, it) }
             Tool("Insert") { model.act("insert-beat") }
             Tool("Delete") { model.act("delete-beat") }
             Divider()
@@ -159,7 +157,7 @@ fun EditBanner(model: Model, onTrack: () -> Unit, onSong: () -> Unit, modifier: 
             // The bar.
             Caption("BAR")
             Choice(model.signatures, p.signature, p.signatureText, modifier = Modifier.width(76.dp)) { model.act("signature", it) }
-            CompactField(p.tempo, "♩ =", Modifier.width(86.dp)) { model.act("tempo", 0, it) }
+            CompactField(p.tempo, "♩ =", Modifier.width(86.dp), onStart = { model.typing("tempo") }) { model.act("tempo", 0, it) }
             Choice(model.keys, p.key, modifier = Modifier.width(120.dp)) { model.act("key", it) }
             Tool("|: Repeat", active = p.repeatOpen) { model.act("repeat-open") }
             Choice(
@@ -167,8 +165,8 @@ fun EditBanner(model: Model, onTrack: () -> Unit, onSong: () -> Unit, modifier: 
                 if (p.repeatTimes <= 1) 0 else minOf(7, p.repeatTimes - 1),
                 modifier = Modifier.width(92.dp),
             ) { model.act("repeat-times", it + 1) }
-            CompactField(p.endings, "Ending", Modifier.width(90.dp)) { model.act("endings", 0, it) }
-            CompactField(p.marker, "Marker", Modifier.width(110.dp)) { model.act("marker", 0, it) }
+            CompactField(p.endings, "Ending", Modifier.width(90.dp), onStart = { model.typing("endings") }) { model.act("endings", 0, it) }
+            CompactField(p.marker, "Marker", Modifier.width(110.dp), onStart = { model.typing("marker") }) { model.act("marker", 0, it) }
             Tool("Swing", active = p.swing) { model.act("swing") }
             Tool("Insert") { model.act("insert-bar") }
             Tool("Add") { model.act("append-bar") }

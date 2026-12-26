@@ -4,10 +4,18 @@
 //! notes, strums, the whammy bar, repeats, alternate endings, markers,
 //! keys, tempo changes and swing. Guitar Pro 5 to 8, TuxGuitar, MuseScore
 //! and Songsterr open them.
+//!
+//! What the format hasn't got is written as near as it goes: a double-dotted
+//! note as a dotted one tied to the rest of its length, and of more than
+//! seven strings the highest seven, the others' notes moved to those that
+//! reach them.
 
 use super::{
-    Beat, Bend, Document, Harmonic, MeasureHead, Note, Slide, Stroke, Technique, DYNAMICS,
+    Beat, Bend, Document, Duration, Harmonic, MeasureHead, Note, NoteFx, Slide, Stroke, Technique,
+    Track, DYNAMICS,
 };
+use std::borrow::Cow;
+
 use crate::meter::compound;
 
 #[derive(Default)]
@@ -31,7 +39,7 @@ impl Out {
     }
     fn encode(s: &str) -> Vec<u8> {
         s.chars()
-            .map(|c| if (c as u32) < 256 { c as u8 } else { b'?' })
+            .map(|c| super::to_1252(c).unwrap_or(b'?'))
             .collect()
     }
     fn byte_string(&mut self, s: &str, size: usize) {
@@ -57,15 +65,18 @@ impl Out {
 }
 
 /// MIDI channels (0..64) for each track, and an effects channel: the
-/// drums on the drum channel, the rest skipping it.
+/// drums on the drum channels (one on each port: a channel's volume and
+/// pan are all a track has), the rest skipping them.
 fn channels(doc: &Document) -> Vec<(u8, u8)> {
     let free: Vec<u8> = (0..64u8).filter(|c| c % 16 != 9).collect();
-    let mut k = 0usize;
+    let (mut k, mut kits) = (0usize, 0u8);
     doc.tracks
         .iter()
         .map(|t| {
             if t.drums {
-                (9, 9)
+                let c = 9 + 16 * (kits % 4);
+                kits = kits.wrapping_add(1);
+                (c, c)
             } else {
                 let c = (free[k % free.len()], free[(k + 1) % free.len()]);
                 k += 2;
@@ -75,9 +86,10 @@ fn channels(doc: &Document) -> Vec<(u8, u8)> {
         .collect()
 }
 
-/// A level (0..127) as Guitar Pro stores it (0..16).
+/// A level (0..127) as Guitar Pro stores it (0..16, eighths of it), to the
+/// nearest: what the reader made of a file goes back as it was.
 fn level(v: u8) -> i8 {
-    ((v as i32 + 1) / 8).clamp(0, 16) as i8
+    ((v as i32 + 4) / 8).clamp(0, 16) as i8
 }
 
 fn beams(sig: (u8, u8)) -> [u8; 4] {
@@ -317,7 +329,6 @@ pub fn write(doc: &Document) -> Vec<u8> {
         .collect();
     for (bi, change) in tempos.iter().enumerate() {
         for (ti, t) in doc.tracks.iter().enumerate() {
-            let n_strings = t.strings.len().min(7) as u8;
             let bar = t.bars.get(bi);
             for v in 0..2 {
                 let beats = bar.map(|b| b.voice(v)).unwrap_or(&[]);
@@ -340,8 +351,10 @@ pub fn write(doc: &Document) -> Vec<u8> {
                         o.i16(0);
                     }
                 } else {
+                    let beats = written(beats, t);
                     o.i32(beats.len() as i32);
                     for (k, b) in beats.iter().enumerate() {
+                        let n_strings = t.strings.len().min(STRINGS) as u8;
                         write_beat(&mut o, b, n_strings, if k == 0 { change } else { None });
                     }
                 }
@@ -350,6 +363,83 @@ pub fn write(doc: &Document) -> Vec<u8> {
         }
     }
     o.0
+}
+
+/// The most strings a track has in the file.
+const STRINGS: usize = 7;
+
+/// A voice's beats as the file can hold them (see the top).
+fn written<'a>(beats: &'a [Beat], t: &Track) -> Cow<'a, [Beat]> {
+    let over = t.strings.len().saturating_sub(STRINGS);
+    if over == 0 && beats.iter().all(|b| b.dur.dots < 2) {
+        return Cow::Borrowed(beats);
+    }
+    let mut out = Vec::with_capacity(beats.len() + 4);
+    for b in beats {
+        let mut b = b.clone();
+        if over > 0 {
+            to_top_strings(&mut b, t, over);
+        }
+        // Its second dot is worth a note of a quarter of its value.
+        if b.dur.dots < 2 || b.dur.base > 16 {
+            out.push(b);
+            continue;
+        }
+        let mut rest = Beat::rest(Duration {
+            base: b.dur.base * 4,
+            dots: 0,
+            ..b.dur
+        });
+        b.dur.dots = 1;
+        for n in b.notes.iter_mut().filter(|n| !n.fx.dead) {
+            let mut held = Note {
+                tie: true,
+                fx: NoteFx {
+                    let_ring: n.fx.let_ring,
+                    palm_mute: n.fx.palm_mute,
+                    vibrato: n.fx.vibrato,
+                    ..Default::default()
+                },
+                ..n.clone()
+            };
+            // What leads to the next note does so from the end of it.
+            held.fx.hammer = std::mem::take(&mut n.fx.hammer);
+            if !matches!(n.fx.slide, Slide::InBelow | Slide::InAbove) {
+                held.fx.slide = std::mem::take(&mut n.fx.slide);
+            }
+            rest.notes.push(held);
+        }
+        out.push(b);
+        out.push(rest);
+    }
+    Cow::Owned(out)
+}
+
+/// A beat's notes on the track's highest seven strings (counted from the
+/// lowest of those): notes on the `over` strings below them go to the
+/// lowest free one that reaches them, or are left out.
+fn to_top_strings(b: &mut Beat, t: &Track, over: usize) {
+    let (low, mut notes): (Vec<Note>, Vec<Note>) = std::mem::take(&mut b.notes)
+        .into_iter()
+        .partition(|n| (n.string as usize) < over);
+    for mut n in low {
+        let key = t.strings[n.string as usize] as i32 + n.fret as i32;
+        let to = (over..t.strings.len()).find_map(|s| {
+            let fret = key - t.strings[s] as i32;
+            let free = !notes.iter().any(|x| x.string as usize == s);
+            (free && (0..=t.frets as i32).contains(&fret)).then_some((s as u8, fret as u8))
+        });
+        if let Some((s, f)) = to {
+            n.string = s;
+            n.set_fret(f);
+            notes.push(n);
+        }
+    }
+    for n in &mut notes {
+        n.string -= over as u8;
+    }
+    notes.sort_by_key(|n| n.string);
+    b.notes = notes;
 }
 
 fn has_beat_fx(b: &Beat) -> bool {
@@ -742,5 +832,108 @@ mod tests {
         assert_eq!(back.tracks[1].strings, BASS.to_vec());
         assert_eq!(back.tracks[0].bars[0], d.tracks[0].bars[0]);
         assert_eq!(back.tracks[2].bars[0], d.tracks[2].bars[0]);
+    }
+
+    fn beat(dur: Duration, notes: Vec<Note>) -> Beat {
+        Beat {
+            dur,
+            notes,
+            ..Default::default()
+        }
+    }
+
+    fn round_trip(d: &Document) -> Document {
+        let mut back = read("x.gp5", &write(d, "x.gp5").unwrap()).unwrap();
+        back.normalize();
+        back
+    }
+
+    /// The file has no double dots: the bar keeps its length all the same.
+    #[test]
+    fn double_dots_keep_their_length() {
+        let mut d = Document::new();
+        let mut a = Note::new(2, 5);
+        a.fx.hammer = true;
+        a.fx.accent = true;
+        d.tracks[0].bars[0].voices[0] = vec![
+            beat(Duration::new(4).dotted(2), vec![a]),
+            beat(Duration::new(16), vec![Note::new(2, 7)]),
+            beat(Duration::new(2), vec![Note::new(3, 5)]),
+        ];
+        d.normalize();
+        let v = &round_trip(&d).tracks[0].bars[0].voices[0];
+        let durs: Vec<Duration> = v.iter().map(|b| b.dur).collect();
+        assert_eq!(
+            durs,
+            vec![
+                Duration::new(4).dotted(1),
+                Duration::new(16),
+                Duration::new(16),
+                Duration::new(2)
+            ]
+        );
+        assert!(v[0].notes[0].fx.accent && !v[0].notes[0].fx.hammer);
+        assert!(v[1].notes[0].tie && v[1].notes[0].fx.hammer);
+        assert_eq!((v[1].notes[0].string, v[1].notes[0].fret), (2, 5));
+        assert_eq!((v[2].notes[0].fret, v[2].notes[0].tie), (7, false));
+    }
+
+    /// An eight-string guitar: the file holds seven, and each note still
+    /// sounds as it did.
+    #[test]
+    fn more_than_seven_strings() {
+        let mut d = Document::new();
+        let t = &mut d.tracks[0];
+        t.strings = vec![30, 35, 40, 45, 50, 55, 59, 64];
+        t.bars[0].voices[0] = vec![
+            beat(Duration::new(4), vec![Note::new(7, 3), Note::new(1, 2)]),
+            beat(Duration::new(4), vec![Note::new(0, 7)]),
+            beat(Duration::new(2), vec![Note::new(0, 1)]),
+        ];
+        d.normalize();
+        let back = round_trip(&d);
+        let t = &back.tracks[0];
+        assert_eq!(t.strings, d.tracks[0].strings[1..]);
+        let keys = |t: &Track| -> Vec<Vec<u8>> {
+            t.bars[0].voices[0]
+                .iter()
+                .map(|b| b.notes.iter().map(|n| t.key_of(n)).collect())
+                .collect()
+        };
+        assert_eq!(keys(t)[..2], keys(&d.tracks[0])[..2]);
+        // Below them all: there is nowhere for it.
+        assert!(keys(t)[2].is_empty());
+    }
+
+    #[test]
+    fn curly_quotes_and_tied_frets() {
+        let mut d = Document::new();
+        d.info.title = "Don\u{2019}t \u{2013} \u{e9}".into();
+        let mut tied = Note::new(2, 0);
+        tied.tie = true;
+        d.tracks[0].bars[0].voices[0] = vec![
+            beat(Duration::new(2), vec![Note::new(2, 5)]),
+            beat(Duration::new(2), vec![tied]),
+        ];
+        let back = round_trip(&d);
+        assert_eq!(back.info.title, d.info.title);
+        // A tied note is at the fret of the one it holds.
+        assert_eq!(back.tracks[0].bars[0].voices[0][1].notes[0].fret, 5);
+    }
+
+    #[test]
+    fn each_drum_kit_keeps_its_mix() {
+        let mut d = Document::new();
+        for (volume, pan) in [(104, 32), (40, 96)] {
+            let mut t = Track::drums("Drums");
+            t.bars = vec![Bar::default(); d.measures.len()];
+            (t.volume, t.pan) = (volume, pan);
+            d.tracks.push(t);
+        }
+        d.normalize();
+        let back = crate::doc::gp_read::read(&super::write(&d)).unwrap();
+        for (t, was) in back.tracks.iter().zip(&d.tracks).skip(1) {
+            assert_eq!((t.drums, t.volume, t.pan), (true, was.volume, was.pan));
+        }
     }
 }

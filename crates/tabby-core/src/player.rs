@@ -55,7 +55,13 @@ struct Engine {
     /// original, 2 both.
     feed: Option<Arc<Feed>>,
     source: u8,
+    /// A note typed, sounding: its channel and key, and the frames until
+    /// it is let go.
+    typed: Option<(i32, i32, usize)>,
 }
+
+/// How long a note typed sounds (ms): an organ would hold it for ever.
+const TYPED_MS: usize = 600;
 
 impl Engine {
     /// The original heard (rather than, or with, the SoundFont).
@@ -64,6 +70,7 @@ impl Engine {
     }
 
     fn all_off(&mut self) {
+        self.typed = None;
         if let Some(s) = &mut self.synth {
             s.note_off_all(false);
             for ch in 0..16 {
@@ -127,6 +134,12 @@ impl Engine {
             let n = BLOCK.min(frames - done);
             let step = n as f64 * 1000.0 / self.rate as f64;
             let mut mix = false;
+            if let Some((ch, key, left)) = self.typed {
+                self.typed = (left > n).then(|| (ch, key, left - n));
+                if let (None, Some(s)) = (self.typed, &mut self.synth) {
+                    s.note_off(ch, key);
+                }
+            }
             if let Some((left, wait, every)) = self.count_in {
                 let wait = wait - step;
                 if wait <= 0.0 {
@@ -250,6 +263,7 @@ impl Player {
             buffered: 0,
             feed: None,
             source: 1,
+            typed: None,
         }));
         let pos = Arc::new(AtomicU64::new(0));
         let playing = Arc::new(AtomicBool::new(false));
@@ -312,12 +326,16 @@ impl Player {
                 e.seek(0.0);
             }
             if e.count_in_on {
-                // A bar of clicks at the tempo where playing starts.
-                let (len, beats) = e
-                    .bars
-                    .iter()
-                    .find(|b| b.0 <= e.pos && e.pos < b.1)
-                    .map_or((2000.0, 4u32), |b| (b.1 - b.0, 4));
+                // A bar of clicks at the tempo where playing starts, as
+                // many as its beats (three in 3/4).
+                let (len, beats) = e.bars.iter().find(|b| b.0 <= e.pos && e.pos < b.1).map_or(
+                    (2000.0, 4u32),
+                    |b| {
+                        let here = |c: &&(f64, bool)| c.0 >= b.0 - 0.5 && c.0 < b.1 - 0.5;
+                        let n = e.clicks.iter().filter(here).count();
+                        (b.1 - b.0, n.max(1) as u32)
+                    },
+                );
                 let every = len / beats as f64 / e.speed;
                 e.count_in = Some((beats, 0.0, every));
             } else {
@@ -440,13 +458,19 @@ impl Player {
             if e.playing {
                 return;
             }
+            let frames = e.rate as usize * TYPED_MS / 1000;
+            let before = e.typed.take();
             if let Some(s) = &mut e.synth {
-                let ch = if drums { 9 } else { channel.min(15) as i32 };
+                let (ch, key) = (if drums { 9 } else { channel.min(15) as i32 }, key as i32);
+                if let Some((ch, key, _)) = before {
+                    s.note_off(ch, key);
+                }
                 if !drums {
                     s.process_midi_message(ch, 0xC0, program as i32, 0);
                 }
-                s.note_off(ch, key as i32);
-                s.note_on(ch, key as i32, 100);
+                s.note_off(ch, key);
+                s.note_on(ch, key, 100);
+                e.typed = Some((ch, key, frames));
             }
         });
     }
@@ -652,5 +676,40 @@ mod tests {
         p.set_audible(vec![false]);
         let (b, _) = p.render_offline(rate / 4);
         assert!(b.iter().all(|s| s.abs() < 0.001));
+    }
+
+    #[test]
+    fn a_typed_note_is_let_go() {
+        let p = Player::new();
+        p.set_soundfont(Some(builtin_soundfont()));
+        // A drawbar organ, which sounds for as long as it is held.
+        p.audition(0, 16, 60, false);
+        let rate = p.with(|e| e.rate) as usize;
+        let (a, _) = p.render_offline(rate / 5);
+        assert!(a.iter().any(|s| s.abs() > 0.001), "silent");
+        p.render_offline(rate * 4);
+        assert!(p.with(|e| e.typed.is_none()));
+        let (b, _) = p.render_offline(rate / 5);
+        assert!(b.iter().all(|s| s.abs() < 0.001), "still sounding");
+    }
+
+    #[test]
+    fn counts_in_the_bars_beats() {
+        for (sig, beats) in [((3, 4), 3), ((4, 4), 4), ((6, 8), 2), ((5, 4), 5)] {
+            let mut d = Document::new();
+            for m in &mut d.measures {
+                m.sig = sig;
+            }
+            d.normalize();
+            let perf = perform(&d);
+            let p = Player::new();
+            p.load(&perf, &clicks(&d, &perf));
+            p.set_count_in(true);
+            p.play();
+            let (n, _, every) = p.with(|e| e.count_in).unwrap();
+            assert_eq!(n, beats, "{sig:?}");
+            let bar = perf.bars[0].end_ms - perf.bars[0].start_ms;
+            assert!((every * n as f64 - bar).abs() < 1.0, "{sig:?}: {every}");
+        }
     }
 }

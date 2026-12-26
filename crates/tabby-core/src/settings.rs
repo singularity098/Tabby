@@ -196,7 +196,8 @@ impl Settings {
         }
         match serde_json::to_vec_pretty(self) {
             Ok(b) => {
-                if let Err(e) = std::fs::write(p, b) {
+                // (Whole or not at all: half a file would lose them all.)
+                if let Err(e) = crate::files::write_whole(p, &b) {
                     log::warn!("can't save settings: {e}");
                 }
             }
@@ -209,7 +210,9 @@ impl Settings {
         self.recent.retain(|r| r != p);
         self.recent.insert(0, p.to_path_buf());
         self.recent.truncate(12);
-        if let Some(d) = p.parent() {
+        // The folder it is in: for one inside an archive, the archive's
+        // (and for one on a network share, the last one stays).
+        if let Some(d) = p.ancestors().skip(1).find(|d| d.is_dir()) {
             self.last_dir = Some(d.to_path_buf());
         }
     }
@@ -295,11 +298,16 @@ mod tests {
             theme: "Ember".into(),
             ..Default::default()
         };
-        s.add_recent(Path::new("/tmp/a.gp5"));
+        s.add_recent(&dir.path().join("a.gp5"));
         s.save_to(&p);
         let back = Settings::load_from(&p);
         assert_eq!(back, s);
-        assert_eq!(back.last_dir.as_deref(), Some(Path::new("/tmp")));
+        assert_eq!(back.last_dir.as_deref(), Some(dir.path()));
+        // Not inside an archive, nor on a share: dialogs can't start there.
+        s.add_recent(&dir.path().join("Game.zip/inside/a.gp5"));
+        assert_eq!(s.last_dir.as_deref(), Some(dir.path()));
+        s.add_recent(Path::new("smb://nas/music/a.gp5"));
+        assert_eq!(s.last_dir.as_deref(), Some(dir.path()));
         // Unknown or missing fields don't stop it loading.
         std::fs::write(&p, br#"{"theme":"Abyss","whatever":1}"#).unwrap();
         assert_eq!(Settings::load_from(&p).theme, "Abyss");

@@ -11,7 +11,9 @@ component Modal inherits Rectangle {
     callback close;
     background: Theme.scrim;
     TouchArea { clicked => { root.close(); } }
+    // It takes the keyboard: keys mustn't edit the tab behind it.
     FocusScope {
+        init => { self.focus(); }
         key-pressed(e) => {
             if e.text == Key.Escape { root.close(); return accept; }
             reject
@@ -52,6 +54,7 @@ component InfoRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> field;
     in property <string> value;
+    callback escape;
     spacing: 10px;
     Text {
         text: root.label;
@@ -64,21 +67,24 @@ component InfoRow inherits HorizontalLayout {
         text: root.value;
         clearable: false;
         edited(v) => { Files.set-info(root.field, v); }
+        escape => { root.escape(); }
     }
 }
 
 export component InfoDialog inherits Modal {
     heading: "The song";
     card-height: 520px;
-    close => { Files.info-shown = false; }
-    InfoRow { label: "Title"; field: "title"; value: Files.title; }
-    InfoRow { label: "Subtitle"; field: "subtitle"; value: Files.subtitle; }
-    InfoRow { label: "Artist"; field: "artist"; value: Files.artist; }
-    InfoRow { label: "Album"; field: "album"; value: Files.album; }
-    InfoRow { label: "Music by"; field: "music"; value: Files.music; }
-    InfoRow { label: "Words by"; field: "words"; value: Files.words; }
-    InfoRow { label: "Tab by"; field: "tab-by"; value: Files.tab-by; }
-    InfoRow { label: "Copyright"; field: "copyright"; value: Files.copyright; }
+    // After it has gone: the tab takes the keyboard back.
+    callback closed;
+    close => { Files.info-shown = false; root.closed(); }
+    InfoRow { label: "Title"; field: "title"; value: Files.title; escape => { root.close(); } }
+    InfoRow { label: "Subtitle"; field: "subtitle"; value: Files.subtitle; escape => { root.close(); } }
+    InfoRow { label: "Artist"; field: "artist"; value: Files.artist; escape => { root.close(); } }
+    InfoRow { label: "Album"; field: "album"; value: Files.album; escape => { root.close(); } }
+    InfoRow { label: "Music by"; field: "music"; value: Files.music; escape => { root.close(); } }
+    InfoRow { label: "Words by"; field: "words"; value: Files.words; escape => { root.close(); } }
+    InfoRow { label: "Tab by"; field: "tab-by"; value: Files.tab-by; escape => { root.close(); } }
+    InfoRow { label: "Copyright"; field: "copyright"; value: Files.copyright; escape => { root.close(); } }
     Text {
         text: Files.format == "" ? "" : "Read from: " + Files.format;
         color: Theme.text-faint;

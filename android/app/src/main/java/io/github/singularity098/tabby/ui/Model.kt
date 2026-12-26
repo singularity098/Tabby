@@ -86,6 +86,15 @@ class Model(val engine: Engine) {
         if (panel.dirty) pending = action else action()
     }
 
+    /**
+     * A box of text (named as its action is) is gone into: what is typed
+     * there is for where the cursor is now, wherever it is by the time the
+     * text is handed over.
+     */
+    fun typing(field: String) {
+        engine.act("typing", 0, field)
+    }
+
     /** Merges track `index` of the panel's merge list into the cursor's. */
     fun mergeTrack(index: Int) {
         toast = engine.mergeTrack(index.toUInt())

@@ -26,6 +26,9 @@ pub const SIGNATURES: [(u8, u8); 15] = [
     (1, 4),
 ];
 
+/// Said when notes can't be raised or lowered.
+pub const OFF_THE_NECK: &str = "Some of the notes would go off the neck";
+
 /// A new track of a kind: 0 guitar, 1 bass, 2 drums, 3 seven-string.
 pub fn new_track(kind: i32, n: usize) -> Track {
     match kind {
@@ -107,6 +110,7 @@ impl Session {
                     e.toggle_dot()
                 }
             }
+            "dots" => e.set_dots(arg.clamp(0, 2) as u8),
             "tuplet" => e.set_tuplet(arg.clamp(1, 13) as u8),
             "dynamic" => e.set_velocity(DYNAMICS[arg.clamp(0, 7) as usize].1),
             "effect" => {
@@ -114,10 +118,16 @@ impl Session {
                     e.toggle(fx)
                 }
             }
-            "text" => e.set_text(text),
+            // A box of text gone into (named as its action is).
+            "typing" => self.start_typing(text),
+            "text" => {
+                self.typed(name, |s| s.editor.set_text(text));
+            }
             "voice" => e.set_voice(arg.max(0) as usize),
             "transpose" => {
-                e.transpose(arg);
+                if !e.transpose(arg) {
+                    return Some(OFF_THE_NECK.into());
+                }
                 audition = true;
             }
             "move-string" => e.move_string(arg > 0),
@@ -128,7 +138,7 @@ impl Session {
                 return Some("Copied".into());
             }
             "cut" => e.cut(),
-            "paste" => e.paste(),
+            "paste" => return e.paste().err(),
             // Bars.
             "signature" => {
                 if let Some(sig) = SIGNATURES.get(arg.max(0) as usize) {
@@ -136,14 +146,8 @@ impl Session {
                 }
             }
             "tempo" => {
-                let t = text.trim();
-                if t.is_empty() {
-                    e.set_tempo(None);
-                } else if let Ok(b) = t.parse::<f64>() {
-                    e.set_tempo(Some(b));
-                } else {
-                    return Some("A tempo is a number of beats a minute".into());
-                }
+                let typed = self.typed(name, |s| s.editor.type_tempo(text));
+                return typed.and_then(|r| r.err());
             }
             "repeat-open" => e.toggle_repeat_open(),
             // Round the selected bars (or picked notes' bars), else the
@@ -151,9 +155,11 @@ impl Session {
             "repeat-times" => e.set_repeat(arg.clamp(0, 32) as u8),
             "endings" => {
                 let bits = parse_endings(text);
-                e.with_measures(move |m| m.endings = bits);
+                self.typed(name, |s| s.editor.with_measures(move |m| m.endings = bits));
             }
-            "marker" => e.set_marker(text),
+            "marker" => {
+                self.typed(name, |s| s.editor.set_marker(text));
+            }
             "key" => e.set_key((arg - 7).clamp(-7, 7) as i8, false),
             "swing" => e.toggle_swing(),
             "insert-bar" => e.insert_bar(),

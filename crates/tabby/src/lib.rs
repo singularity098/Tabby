@@ -33,19 +33,11 @@ pub fn run(opts: StartOptions) -> anyhow::Result<()> {
     // Later starts hand their file to this window.
     let _listening = {
         use slint::ComponentHandle;
-        let weak = std::rc::Rc::downgrade(&app);
         let window = ui.as_weak();
         single::on_open(move |paths| {
-            let (Some(app), Some(ui)) = (weak.upgrade(), window.upgrade()) else {
-                return;
-            };
+            let Some(ui) = window.upgrade() else { return };
             single::raise(ui.window());
-            let Ok(mut a) = app.try_borrow_mut() else {
-                return;
-            };
-            for p in paths {
-                a.open_external(&p);
-            }
+            app::open_soon(paths);
         });
         dir.as_deref().and_then(single::listen)
     };

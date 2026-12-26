@@ -335,6 +335,8 @@ fn symbol(out: &mut String, c: char, x: f32, top: f32, size: f32) {
     match c {
         '♩' => {
             let (cx, cy) = (x + 0.22 * s, top + 0.78 * s);
+            // (Filled: not in whatever the text before was drawn in.)
+            out.push_str("0 g\n");
             ellipse(out, cx, cy, 0.2 * s, 0.14 * s);
             out.push_str("f\n");
             line(out, &[(0.41, 0.76), (0.41, 0.05)]);

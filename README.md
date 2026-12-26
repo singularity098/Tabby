@@ -137,8 +137,11 @@ Wayland* in Settings (or `TABBY_WAYLAND=1`) asks for Wayland itself, from the ne
 
 Click a beat and string to put the cursor there (Shift-click selects bars;
 Ctrl-click picks out notes, as does dragging a box round them, for Delete,
-Alt+Up/Down, Ctrl+Up/Down, the Fret and String buttons and the effects to
-work on them all; double-click plays from there). While playing, the
+Alt+Up/Down, Ctrl+Up/Down, the Fret and String buttons, how loud they are
+and the effects (the beat's too) to work on them all; double-click plays from
+there). What is typed in a box (the text above a beat, a tempo, a marker) goes
+to the beat or bar the cursor was on when the box was clicked, on Enter or a
+click anywhere else; Esc leaves it as it was. While playing, the
 cursor follows the music, a click moves the playing there, and a new row
 that isn't wholly in view comes to the top. A repeat (the bar's **:|**
 list) goes round the bars selected, or the bars of the notes picked out,

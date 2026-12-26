@@ -102,9 +102,16 @@ export global Edit {
     callback handle-key(string, bool, bool, bool) -> bool;
     callback click(length, length, bool, bool);
     callback double-click(length, length);
+    // The box of text being typed in, by name (a click elsewhere leaves it
+    // first), and one gone into.
+    in-out property <string> typing-in;
+    callback typing(string);
+    callback left-typing(string);
+    // Back to the tab from one.
+    callback leave-field();
     // From the panel.
     callback set-base(int);
-    callback toggle-dot(int);
+    callback set-dots(int);
     callback set-tuplet(int);
     callback make-rest();
     callback set-dynamic(int);

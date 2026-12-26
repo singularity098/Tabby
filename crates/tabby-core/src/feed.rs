@@ -27,6 +27,9 @@ struct State {
     seek: Option<f64>,
     speed: f64,
     stop: bool,
+    /// Frames the player went without (it ran dry): dropped when they come,
+    /// so that the music stays with the song.
+    owed: usize,
     /// Why it can't play.
     error: Option<String>,
 }
@@ -72,6 +75,7 @@ impl Feed {
         let mut st = self.shared.lock();
         st.buf.clear();
         st.ready = false;
+        st.owed = 0;
         st.seek = Some(ms.max(0.0));
         self.shared.cv.notify_all();
     }
@@ -105,13 +109,20 @@ impl Feed {
         if !st.ready {
             return st.error.is_some();
         }
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+        let frames = left.len().min(right.len());
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             match st.buf.pop_front() {
                 Some((a, b)) => {
                     *l += a * gain;
                     *r += b * gain;
                 }
-                None => break,
+                None => {
+                    // It fell behind (a slow machine): the player waits for
+                    // it as after a seek, rather than going on without it.
+                    st.ready = false;
+                    st.owed += frames - i;
+                    break;
+                }
             }
         }
         self.shared.cv.notify_all();
@@ -242,8 +253,15 @@ fn run(shared: Arc<Shared>, path: PathBuf, sub: Option<u32>, rate: u32) {
         if st.seek.is_some() {
             continue;
         }
-        st.buf
-            .extend(out.as_chunks::<2>().0.iter().map(|f| (f[0], f[1])));
+        let late = st.owed.min(out.len() / 2);
+        st.owed -= late;
+        st.buf.extend(
+            out.as_chunks::<2>()
+                .0
+                .iter()
+                .skip(late)
+                .map(|f| (f[0], f[1])),
+        );
         if st.buf.len() >= 2048 || ended {
             st.ready = true;
         }
@@ -413,6 +431,29 @@ mod tests {
                 .fold(0.0, f32::max);
             assert!(jump < 0.12, "{speed}: {jump}");
         }
+    }
+
+    #[test]
+    fn running_dry_holds_the_song() {
+        let feed = Feed {
+            shared: Arc::new(Shared {
+                st: Mutex::new(State {
+                    buf: [(1.0, 1.0); 40].into(),
+                    ready: true,
+                    ..Default::default()
+                }),
+                cv: Condvar::new(),
+            }),
+        };
+        let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+        assert!(feed.mix(&mut l, &mut r, 1.0));
+        assert_eq!(l.iter().sum::<f32>(), 40.0);
+        // The song waits until there is more, and those missed are owed.
+        assert!(!feed.ready());
+        assert_eq!(feed.shared.lock().owed, 24);
+        assert!(!feed.mix(&mut l, &mut r, 1.0));
+        feed.seek(0.0);
+        assert_eq!(feed.shared.lock().owed, 0);
     }
 
     #[test]
