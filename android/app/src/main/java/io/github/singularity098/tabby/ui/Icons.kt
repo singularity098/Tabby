@@ -48,6 +48,8 @@ object Icons {
     const val folderLine = "M 3 6.5 A 1.5 1.5 0 0 1 4.5 5 L 9.3 5 L 11.3 7.2 L 19.5 7.2 A 1.5 1.5 0 0 1 21 8.7 L 21 17.5 A 1.5 1.5 0 0 1 19.5 19 L 4.5 19 A 1.5 1.5 0 0 1 3 17.5 Z"
     const val searchLine = "M 16 10.5 A 5.5 5.5 0 1 1 5 10.5 A 5.5 5.5 0 1 1 16 10.5 Z M 14.6 14.6 L 20 20"
     const val filterLine = "M 4 5 L 20 5 L 14 12.5 L 14 19 L 10 17 L 10 12.5 Z"
+    const val backLine = "M 19 12 L 5 12 M 11 6 L 5 12 L 11 18"
+    const val forwardLine = "M 5 12 L 19 12 M 13 6 L 19 12 L 13 18"
     const val upLine = "M 12 19 L 12 5 M 6 11 L 12 5 L 18 11"
     const val refreshLine = "M 19.05 9.43 A 7.5 7.5 0 1 1 13.30 4.61 M 10.75 2.07 L 13.30 4.61 L 10.76 7.16"
     const val chevronUp = "M 5.5 14.5 L 12 8 L 18.5 14.5"

@@ -122,6 +122,8 @@ export component BrowserPanel inherits Rectangle {
             if e.text == Key.PageDown { root.move(10); return accept; }
             if e.text == Key.Return && Browser.selected >= 0 { Browser.activate(Browser.selected); return accept; }
             if e.text == Key.Backspace { Browser.up(); return accept; }
+            if e.modifiers.alt && e.text == Key.LeftArrow { Browser.back(); return accept; }
+            if e.modifiers.alt && e.text == Key.RightArrow { Browser.forward(); return accept; }
             if e.text == Key.F5 { Browser.refresh(); return accept; }
             if e.text == Key.Escape { root.done(); return accept; }
             if e.modifiers.control && (e.text == "f" || e.text == "F") { root.focus-search(); return accept; }
@@ -149,10 +151,17 @@ export component BrowserPanel inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.chevron-left; tip: "Hide the file browser"; clicked => { root.close(); } }
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.back-line; enabled: Browser.can-back; tip: "Back (Alt+Left)"; clicked => { Browser.back(); keys.focus(); } }
+                IconButton { size: 32px; icon-size: 16px; icon: Icons.forward-line; enabled: Browser.can-forward; tip: "Forward (Alt+Right)"; clicked => { Browser.forward(); keys.focus(); } }
                 IconButton { size: 32px; icon-size: 16px; icon: Icons.up-line; enabled: Browser.can-up; tip: "Up one level (Backspace)"; clicked => { Browser.up(); keys.focus(); } }
                 IconButton { size: 32px; icon-size: 16px; icon: Icons.refresh-line; tip: "Refresh (F5)"; clicked => { Browser.refresh(); } }
                 IconButton { size: 32px; icon-size: 16px; icon: Icons.home-line; tip: "Home: the folder the browser starts in (the folders are set in Settings)"; clicked => { Browser.home(); keys.focus(); } }
-                IconButton { size: 32px; icon-size: 16px; icon: Icons.chevron-left; tip: "Hide the file browser"; clicked => { root.close(); } }
             }
 
             // The folders added, one tap apart: local folders, then network

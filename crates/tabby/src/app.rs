@@ -253,6 +253,10 @@ pub struct App {
     last_row: usize,
     /// The file browser: the folder shown and what's in it.
     browser_dir: Option<PathBuf>,
+    /// The folders shown, in order, and the one of them shown now (Back and
+    /// Forward go through them).
+    history: Vec<PathBuf>,
+    history_pos: usize,
     /// The scale the tab is drawn at (the zoom, and pages fitted to the
     /// view's width).
     scale: f32,
@@ -326,6 +330,8 @@ impl App {
             laid: (0, 0, 0, None, 0, 0, Vec::new()),
             last_row: usize::MAX,
             browser_dir: None,
+            history: Vec::new(),
+            history_pos: 0,
             scale: 1.0,
             entries: Vec::new(),
             shown: Vec::new(),
@@ -420,7 +426,9 @@ impl App {
         // Files dropped on the window open as if opened from outside (on
         // the next tick: the app may be busy as the event comes).
         {
-            use slint::winit_030::winit::event::{ElementState, TouchPhase, WindowEvent};
+            use slint::winit_030::winit::event::{
+                ElementState, MouseButton, TouchPhase, WindowEvent,
+            };
             use slint::winit_030::{EventResult, WinitWindowAccessor};
             let weak = ui.as_weak();
             ui.window().on_winit_window_event(move |w, e| {
@@ -440,11 +448,20 @@ impl App {
                     }
                     WindowEvent::MouseInput {
                         state: ElementState::Pressed,
+                        button,
                         ..
                     } => {
                         if let Some(ui) = weak.upgrade() {
                             ui.global::<Theme>().set_finger(false);
                             leave_typing(&ui);
+                            // The mouse's side buttons: Back and Forward in
+                            // the file browser, wherever the pointer is.
+                            let b = ui.global::<Browser>();
+                            match button {
+                                MouseButton::Back if b.get_open() => b.invoke_back(),
+                                MouseButton::Forward if b.get_open() => b.invoke_forward(),
+                                _ => {}
+                            }
                         }
                     }
                     WindowEvent::MouseWheel { .. } => {
@@ -1050,6 +1067,8 @@ impl App {
 
         let b = ui.global::<Browser>();
         on!(app, b, on_activate, |a, i: i32| a.browser_activate(i));
+        on!(app, b, on_back, |a| a.browser_history(-1));
+        on!(app, b, on_forward, |a| a.browser_history(1));
         on!(app, b, on_up, |a| {
             if let Some(p) = a
                 .browser_dir
@@ -1752,10 +1771,40 @@ impl App {
         self.end_search();
         self.search.clear();
         b.set_search(SharedString::new());
+        if self.history.get(self.history_pos) != Some(&dir) {
+            self.history.truncate(self.history_pos + 1);
+            self.history.push(dir.clone());
+            self.history_pos = self.history.len() - 1;
+        }
         self.s.settings.browser_dir = Some(dir.clone());
         self.browser_dir = Some(dir);
         self.filter_browser();
         self.sync_browser();
+    }
+
+    /// Back (-1) or Forward (1) through the folders shown.
+    fn browser_history(&mut self, step: isize) {
+        let Some(pos) = self.history_pos.checked_add_signed(step) else {
+            return;
+        };
+        let Some(dir) = self.history.get(pos).cloned() else {
+            return;
+        };
+        // One deleted since is dropped from the history.
+        if !files::is_remote(&dir) && !files::is_folder(&dir) {
+            self.history.remove(pos);
+            if step < 0 {
+                self.history_pos -= 1;
+            }
+            self.toast(&format!("{} is gone", files::tilde(&dir)), true);
+            self.sync_browser();
+            return;
+        }
+        let d = dir.clone();
+        self.when_ready(&dir, WaitOn::Bar, move |a| {
+            a.history_pos = pos;
+            a.browser_go(Some(d));
+        });
     }
 
     /// The entries the filter lets through.
@@ -1830,6 +1879,8 @@ impl App {
     fn sync_browser(&mut self) {
         let ui = self.ui();
         let b = ui.global::<Browser>();
+        b.set_can_back(self.history_pos > 0);
+        b.set_can_forward(self.history_pos + 1 < self.history.len());
         let cur = self.browser_dir.clone().unwrap_or_default();
         // Shares compare by URL: their local folder may move.
         let key = |p: &Path| {

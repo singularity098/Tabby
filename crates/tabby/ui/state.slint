@@ -320,7 +320,11 @@ export global Browser {
     in property <length> pills-width;
     callback pill-width(int, length);
     callback pill-room(length);
+    in property <bool> can-back;
+    in property <bool> can-forward;
     in property <bool> can-up;
+    callback back();
+    callback forward();
     in property <string> status;
     in-out property <int> selected: -1;
     // A single mouse click opens an entry (else a double-click does).

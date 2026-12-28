@@ -1,5 +1,6 @@
 package io.github.singularity098.tabby.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -75,7 +76,7 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
     // read: a file of tunes opened that way is listed all the same.)
     if (!host.hasFileAccess() && !path.startsWith(host.privateRoot() + "/")) {
         Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Header(onClose = onClose, onUp = null, onRefresh = null, onHome = null)
+            Header(onClose = onClose)
             Text(
                 "To browse your folders, Tabby needs “All files access” (as Chippy does). " +
                     "Without it, Open and Import still pick files one at a time.",
@@ -94,6 +95,11 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
     var searching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
 
+    // Back (the system's, or a mouse's button) goes back through the folders
+    // shown since the browser was opened, then closes it.
+    val openedAt = remember { model.historyPos }
+    LaunchedEffect(path) { model.visit(path) }
+    BackHandler(enabled = model.historyPos > openedAt) { model.travel(-1)?.let { path = it } }
     LaunchedEffect(path, serial) {
         folder = withContext(Dispatchers.IO) { engine.listFolder(path) }
         search = ""
@@ -121,6 +127,8 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
     Column(modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Header(
             onClose = onClose,
+            onBack = if (model.historyPos > 0) ({ model.travel(-1)?.let { path = it } }) else null,
+            onForward = if (model.canGoForward) ({ model.travel(1)?.let { path = it } }) else null,
             onUp = if (folder?.canUp == true) ({ folder?.crumbs?.dropLast(1)?.lastOrNull()?.let { path = it.path } }) else null,
             onRefresh = { serial++ },
             onHome = { path = engine.browserHome(host.storageRoot()) },
@@ -225,15 +233,28 @@ private fun open(e: FileEntry, current: Boolean, model: Model, host: Host, go: (
 }
 
 @Composable
-private fun Header(onClose: () -> Unit, onUp: (() -> Unit)?, onRefresh: (() -> Unit)?, onHome: (() -> Unit)?) {
+private fun Header(
+    onClose: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
+    onUp: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null,
+    onHome: (() -> Unit)? = null,
+) {
     val look = LocalLook.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         SvgIcon(Icons.folderLine, tint = look.paintB, size = 20.dp)
         Text("Files", color = look.text, fontSize = 16.sp, modifier = Modifier.padding(start = 6.dp).weight(1f))
-        if (onUp != null) IconButton(Icons.upLine, size = 36.dp, iconSize = 18.dp) { onUp() }
-        if (onRefresh != null) IconButton(Icons.refreshLine, size = 36.dp, iconSize = 18.dp) { onRefresh() }
-        if (onHome != null) IconButton(Icons.homeLine, size = 36.dp, iconSize = 18.dp) { onHome() }
         IconButton(Icons.chevronLeft, size = 36.dp, iconSize = 18.dp) { onClose() }
+    }
+    // (Nothing to go through without access to the files.)
+    if (onRefresh == null) return
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        IconButton(Icons.backLine, size = 36.dp, iconSize = 18.dp, enabled = onBack != null) { onBack?.invoke() }
+        IconButton(Icons.forwardLine, size = 36.dp, iconSize = 18.dp, enabled = onForward != null) { onForward?.invoke() }
+        IconButton(Icons.upLine, size = 36.dp, iconSize = 18.dp, enabled = onUp != null) { onUp?.invoke() }
+        IconButton(Icons.refreshLine, size = 36.dp, iconSize = 18.dp) { onRefresh() }
+        if (onHome != null) IconButton(Icons.homeLine, size = 36.dp, iconSize = 18.dp) { onHome() }
     }
 }
 

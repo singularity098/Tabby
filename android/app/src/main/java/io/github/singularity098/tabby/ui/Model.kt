@@ -50,6 +50,26 @@ class Model(val engine: Engine) {
      * (opening), listing them to import one. Taken by the browser.
      */
     var browseTo: String? by mutableStateOf(null)
+
+    /** The folders the file browser has shown, and the one of them shown now. */
+    private val history = mutableListOf<String>()
+    var historyPos by mutableStateOf(0)
+        private set
+    private var historySize by mutableStateOf(0)
+    val canGoForward: Boolean get() = historyPos + 1 < historySize
+
+    /** A folder shown: what was ahead of the one before it goes. */
+    fun visit(path: String) {
+        if (history.getOrNull(historyPos) == path) return
+        while (history.size > historyPos + 1) history.removeAt(history.lastIndex)
+        history.add(path)
+        historyPos = history.lastIndex
+        historySize = history.size
+    }
+
+    /** Back (-1) or forward (1): the folder to show, or null at an end. */
+    fun travel(step: Int): String? =
+        history.getOrNull(historyPos + step)?.also { historyPos += step }
     /** The file browser's folders (set in Settings). */
     var library: List<LibDirState> by mutableStateOf(engine.library())
         private set

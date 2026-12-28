@@ -107,7 +107,8 @@ typed as `smb://server/share` and opened as Chippy opens them, with the
 file manager's saved logins: they get a line of their own below the local
 folders, a spinner turns while one is slow to answer, and Tabby starts
 without waking them, at home rather than in a share and without
-reopening a song from one; click a tab
+reopening a song from one; Back and Forward (Alt+Left and Alt+Right,
+or the mouse's side buttons) go through the folders shown; click a tab
 file to open it (tap it, on a touch screen; double-click it, with *Open
 with a single click* off in Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
@@ -182,7 +183,8 @@ bars, double-tap to play from there; with **Pick notes** on, taps pick notes
 out and a drag draws a box round them. The folder button at the left of the
 title bar slides the file browser in from the left (it asks for "All files
 access", as Chippy does; its folders are set in Settings; it goes into
-archives too), and the button at the right slides Settings in from the right
+archives too; Back and Forward go through the folders shown, and the
+system's Back gesture goes back through them before closing it), and the button at the right slides Settings in from the right
 (the view, the notation and dark pages are there); both cover nearly the
 whole screen, the transport too, can be swiped in from their edge and
 swiped away. The **Track…** button holds the track's
