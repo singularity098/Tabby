@@ -400,7 +400,7 @@ private fun Transport(model: Model) {
                         model.act("seek-cursor")
                     }
                     IconButton(Icons.loopLine, active = p.looping, size = 40.dp) { model.act("loop") }
-                    IconButton(Icons.eyeLine, Icons.eyeSolid, active = p.follow, size = 40.dp) { model.act("follow") }
+                    IconButton(Icons.followLine, Icons.followSolid, active = p.follow, size = 40.dp) { model.act("follow") }
                 }
             }
             val sound: @Composable () -> Unit = {

@@ -29,8 +29,8 @@ import androidx.compose.ui.unit.dp
  */
 object Icons {
     const val speedLine = "M 3.5 16 A 8.5 8.5 0 0 1 20.5 16 M 12 16 L 16.5 10 M 12 7.5 L 12 9 M 6 10 L 7 11 M 18 10 L 17 11"
-    const val eyeLine = "M 2 12 C 5 6.5 8.5 5 12 5 C 15.5 5 19 6.5 22 12 C 19 17.5 15.5 19 12 19 C 8.5 19 5 17.5 2 12 Z"
-    const val eyeSolid = "M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z"
+    const val followLine = "M 3 8 L 8 8 M 3 12.5 L 8 12.5 M 3 17 L 8 17 M 16 8 L 21 8 M 16 12.5 L 21 12.5 M 16 17 L 21 17 M 12 8 L 12 20.5"
+    const val followSolid = "M 8.5 3 L 15.5 3 L 12 8 Z"
     const val moonLine = "M 19.5 14.6 A 8 8 0 1 1 9.4 4.5 A 6.4 6.4 0 0 0 19.5 14.6 Z"
     const val stopSolid = "M 7 6 L 17 6 A 1 1 0 0 1 18 7 L 18 17 A 1 1 0 0 1 17 18 L 7 18 A 1 1 0 0 1 6 17 L 6 7 A 1 1 0 0 1 7 6 Z"
     const val prevSolid = "M 5.5 5 L 8 5 L 8 19 L 5.5 19 Z M 18.5 5.6 L 18.5 18.4 A 0.9 0.9 0 0 1 17.1 19.1 L 9.4 12.7 A 0.9 0.9 0 0 1 9.4 11.3 L 17.1 4.9 A 0.9 0.9 0 0 1 18.5 5.6 Z"
