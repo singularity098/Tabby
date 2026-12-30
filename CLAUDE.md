@@ -1,50 +1,28 @@
 # CLAUDE.md
 
-Notes for Claude working on this project. See `README.md` for what the project is.
+A guitar tablature editor for Android and for PC.
 
 ## Git workflow
-
-- **Commit and push directly to `main`.** Don't create feature branches or open pull requests
-  unless explicitely asked for by the owner.
-- Claude Code setups (the web version especially) may create their own working branch for the
-  session. Even then, don't use that branch: commit on `main` and push `main`
-  (`git push origin HEAD:main`). Don't push the session branch.
-- This is a solo project: branches and PRs add very little here and create unwanted overhead.
-- The APK is signed with the release key from the repository secrets (`ANDROID_KEYSTORE_BASE64`,
-  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), decoded by the
-  workflow.
+- Solo project: commit and push directly to `main`. No feature branches or PRs
+  unless the owner explicitly asks.
+- If the session starts on its own branch (common in Claude Code on the web), don't
+  commit to or push that branch. Commit on `main` (or push with `git push origin HEAD:main`).
 
 ## Android and desktop parity
-
-- The desktop app (`crates/tabby`, Slint) and the Android app (`android/`, Compose over
-  `crates/tabby-android`) keep feature parity unless the owner asks otherwise. When you add or
-  change a feature in one, do the same in the other in the same piece of work, without being
-  asked, adapted to that platform's way of working (touch instead of mouse, a menu button
-  instead of a right-click, and so on). A request that names one platform ("on Android, ...")
-  still means both, unless it says the other shouldn't change.
-- Leave a feature out of one only where that platform can't have it or the owner said so, and
-  record the exception below (and in the README) so it isn't taken for a gap later. If it's
-  unclear whether something belongs on both, ask.
+- The desktop and Android apps keep feature parity. Make every feature addition or change in
+  both in the same piece of work, without being asked, adapted to each platform (e.g. touch
+  instead of mouse, a menu button for a right-click), even if the request names only one.
+- Exceptions: the owner says the other app shouldn't change, or the platform can't support
+  the feature. Record them in the README so they aren't mistaken for gaps. If unsure whether
+  something belongs on both, ask.
 - When finishing, say which platforms the change covers.
-- Known, intended differences: desktop-only window things (window size/place, window zoom,
-  fullscreen, single instance, native Wayland, keyboard shortcuts, the update check) and the command line;
-  Android-only system things (All files access, copying a SoundFont into the app). Network
-  (`smb://`) shares are desktop-only (the owner's decision, 2026-12-13: not worth an SMB
-  client on Android).
 
-## Keeping Tabby and Chippy in step
+## Chippy dependency
+Before working here, run `cargo update -p chippy-core -p chippy-tab` (the crates from Chippy
+for importing MIDI files and chiptunes, and playing a chiptune's original music), build, and
+test. Fix any breakage on the Tabby side, and commit `Cargo.lock` with your work, or alone if
+nothing else changed. Don't modify or push to Chippy.
 
-Tabby uses code from Chippy: the `chippy-tab` and `chippy-core` crates (importing MIDI files and chiptunes, and playing a chiptune's original music), fetched by Cargo from Chippy's `main`
-on GitHub and pinned in `Cargo.lock`. (Chippy likewise uses code from
-Tabby.) Whenever you change code in either repository, keep both up to date
-without being asked:
-
-* Before working here, update the pin to Chippy's latest `main`
-  (`cargo update -p chippy-core -p chippy-tab`), build and test, and commit the `Cargo.lock` change with
-  your work (or on its own, if it is all that changed).
-* After pushing a change here that Chippy uses (anything in the crates it
-  depends on), update Chippy's pin to this commit too, build and test it
-  there, and push it. A change to the crates both use must keep the other
-  app building: fix it in the same piece of work.
-* If both repositories aren't in the session, add the other one (it is
-  `singularity098/Chippy` on GitHub).
+## Release signing
+- The workflow signs the APK with the release key from repository secrets.
+  Don't generate or commit a keystore, or change the signing setup, without asking.
