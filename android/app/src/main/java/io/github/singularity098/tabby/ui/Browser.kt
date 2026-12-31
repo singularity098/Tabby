@@ -184,7 +184,13 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
             }
         }
         SearchBox(filter, "Filter", Icons.filterLine) { filter = it }
-        SearchBox(search, "Search below this folder", Icons.searchLine) { search = it }
+        // The folder set in Settings that a search looks through (none: below
+        // the one shown).
+        val place = model.library
+            .filter { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
+            .maxByOrNull { it.path.length }
+            ?.label
+        SearchBox(search, if (place == null) "Search below this folder" else "Search $place", Icons.searchLine) { search = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                 items(shown, key = { "${it.path}#${it.sub}" }) { e ->
@@ -192,13 +198,19 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
                         4 -> e.path == model.panel.imported && e.sub == model.panel.importedSub
                         else -> e.path == model.panel.opened
                     }
-                    FileRow(e, current) { open(e, current, model, host) { path = it } }
+                    FileRow(e, current) {
+                        open(e, current, model, host) {
+                            // (A search can find the folder shown: that only
+                            // ends the search.)
+                            if (it == path) search = "" else path = it
+                        }
+                    }
                 }
             }
             if (shown.isEmpty()) {
                 Text(
                     when {
-                        results != null -> if (searching) "Searching…" else "Nothing found below this folder"
+                        results != null -> if (searching) "Searching…" else if (place == null) "Nothing found below this folder" else "Nothing found in $place"
                         filter.isNotBlank() -> "Nothing matches “$filter”"
                         else -> "No tab files, MIDI files, chiptunes or archives here"
                     },

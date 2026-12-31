@@ -1020,13 +1020,16 @@ impl Engine {
         }
     }
 
-    /// Looks through every folder below `root` for names holding every
-    /// word of `query` (at most `limit`). Slow on a big folder: call it
+    /// Looks for names holding every word of `query` (at most `limit`)
+    /// through the whole of the browser's folder that `dir` is in, else
+    /// below `dir`. Slow on a big folder: call it
     /// off the main thread; a newer search (or [`Engine::stop_search`])
     /// stops it, and it returns what it found until then.
-    pub fn search(&self, root: String, query: String, limit: u32) -> Vec<FileEntry> {
+    pub fn search(&self, dir: String, query: String, limit: u32) -> Vec<FileEntry> {
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let root = PathBuf::from(root);
+        let dir = PathBuf::from(dir);
+        let library = self.lock().s.settings.library.clone();
+        let root = files::search_root(&dir, &library).map_or(dir, |(_, top)| top);
         let mut out = Vec::new();
         files::search(&root, &query, &mut |hits| {
             if self.search_gen.load(Ordering::SeqCst) != gen {

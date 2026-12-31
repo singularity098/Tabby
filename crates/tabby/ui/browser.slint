@@ -322,7 +322,7 @@ export component BrowserPanel inherits Rectangle {
             // filter then narrows what it found.
             search-field := TextField {
                 icon: Icons.search-line;
-                placeholder: "Search below this folder (Ctrl+F)";
+                placeholder: (Browser.search-place == "" ? "Search below this folder" : "Search " + Browser.search-place) + " (Ctrl+F)";
                 text <=> Browser.search;
                 edited(t) => { Browser.set-search(t); }
                 escape => {
@@ -351,7 +351,7 @@ export component BrowserPanel inherits Rectangle {
                 if Browser.items.length == 0: Text {
                     x: 12px;
                     width: parent.width - 24px;
-                    text: Browser.in-results ? (Browser.searching ? "Searching…" : "Nothing found below this folder")
+                    text: Browser.in-results ? (Browser.searching ? "Searching…" : Browser.search-place == "" ? "Nothing found below this folder" : "Nothing found in " + Browser.search-place)
                         : Browser.dirs.length == 0 && Browser.path == "" ? "Add folders of tab files in Settings"
                         : Browser.filter != "" ? "Nothing matches \"" + Browser.filter + "\"" : "No tab files, MIDI files or chiptunes here";
                     color: Theme.text-faint;

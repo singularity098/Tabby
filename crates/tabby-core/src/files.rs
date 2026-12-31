@@ -837,6 +837,25 @@ pub fn matches(name: &str, query: &str) -> bool {
         .all(|w| n.contains(&w.to_lowercase()))
 }
 
+/// The one of `folders` that `here` is in (the deepest, should they nest),
+/// with its top as `here` writes it: what a search from `here` looks
+/// through, rather than only below it.
+pub fn search_root<'a>(here: &Path, folders: &'a [PathBuf]) -> Option<(&'a Path, PathBuf)> {
+    // Shares compare by URL: their local folder may move.
+    let key = |p: &Path| {
+        share_url(p)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| p.to_path_buf())
+    };
+    let at = key(here);
+    let folder = folders
+        .iter()
+        .filter(|f| at.starts_with(key(f)))
+        .max_by_key(|f| f.components().count())?;
+    let top = here.ancestors().find(|a| key(a) == key(folder))?;
+    Some((folder, top.to_path_buf()))
+}
+
 /// Looks through every folder below `root` for what Tabby reads (and
 /// folders) whose names hold every word of `query`, nearest first;
 /// `found` gets them a folder at a time and returns false to stop.
@@ -873,6 +892,18 @@ pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> boo
 #[cfg(test)]
 mod search_tests {
     use super::*;
+
+    #[test]
+    fn searches_the_whole_folder_one_is_in() {
+        let at = |p: &str, folders: &[&str]| {
+            let folders: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
+            search_root(Path::new(p), &folders).map(|(_, top)| top)
+        };
+        let top = |p: &str| Some(PathBuf::from(p));
+        assert_eq!(at("/m/Tabs/a/b", &["/m/Tabs"]), top("/m/Tabs"));
+        assert_eq!(at("/m/Tabs/a/b", &["/m", "/m/Tabs/a"]), top("/m/Tabs/a"));
+        assert_eq!(at("/m/Tabsets", &["/m/Tabs"]), None);
+    }
 
     #[test]
     fn searches_below() {

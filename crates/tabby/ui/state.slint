@@ -351,6 +351,9 @@ export global Browser {
     // looking, and whether the list shows what it found.
     in-out property <string> search;
     in property <bool> searching;
+    // The browser folder the shown one is in, which a search looks through
+    // ("": none of them, so only below the folder).
+    in property <string> search-place;
     in property <bool> in-results;
     callback set-search(string);
     callback run-search();

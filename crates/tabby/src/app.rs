@@ -278,6 +278,8 @@ pub struct App {
     /// dropped.
     search: String,
     search_due: Option<Instant>,
+    /// The folder searched, which results are shown relative to.
+    search_top: PathBuf,
     searching: bool,
     in_results: bool,
     search_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -312,6 +314,13 @@ fn settings_window(app: &Rc<RefCell<App>>) -> Option<tabby_core::settings::Windo
 /// The most search results listed.
 const SEARCH_LIMIT: usize = 2000;
 
+/// A browser folder as it is named on its pill.
+fn folder_label(d: &Path) -> String {
+    d.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| d.to_string_lossy().into_owned())
+}
+
 impl App {
     pub fn start(
         ui: &MainWindow,
@@ -345,6 +354,7 @@ impl App {
             window_kept: false,
             search: String::new(),
             search_due: None,
+            search_top: PathBuf::new(),
             searching: false,
             in_results: false,
             search_gen: Default::default(),
@@ -1815,7 +1825,7 @@ impl App {
         self.shown = (0..self.entries.len())
             .filter(|&i| f.is_empty() || files::matches(&self.entries[i].name, &f))
             .collect();
-        let root = self.browser_dir.clone().unwrap_or_default();
+        let root = self.search_top.clone();
         let in_results = self.in_results;
         let open = self.s.path.as_ref().or(self.s.imported_from.as_ref());
         let items: Vec<FileItem> = self
@@ -1875,10 +1885,21 @@ impl App {
         b.set_items(ModelRc::new(VecModel::from(items)));
     }
 
+    /// The name of the browser's folder that the one shown is in, which a
+    /// search looks through ("": it is in none, so only below it).
+    fn search_place(&self) -> String {
+        self.browser_dir
+            .as_deref()
+            .and_then(|d| files::search_root(d, &self.s.settings.library))
+            .map(|(folder, _)| folder_label(folder))
+            .unwrap_or_default()
+    }
+
     /// The browser's folders and path.
     fn sync_browser(&mut self) {
         let ui = self.ui();
         let b = ui.global::<Browser>();
+        b.set_search_place(ss(self.search_place()));
         b.set_can_back(self.history_pos > 0);
         b.set_can_forward(self.history_pos + 1 < self.history.len());
         let cur = self.browser_dir.clone().unwrap_or_default();
@@ -1895,10 +1916,7 @@ impl App {
             .library
             .iter()
             .map(|d| LibDir {
-                label: ss(d
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| d.to_string_lossy().into_owned())),
+                label: ss(folder_label(d)),
                 path: ss(files::tilde(d)),
                 current: cur_key.starts_with(key(d)),
                 remote: files::is_remote(d),
@@ -2127,13 +2145,15 @@ impl App {
     fn start_search(&mut self) {
         use std::sync::atomic::Ordering;
         self.search_due = None;
-        let Some(root) = self.browser_dir.clone() else {
+        let Some(dir) = self.browser_dir.clone() else {
             return;
         };
         let query = self.search.trim().to_string();
         if query.is_empty() {
             return;
         }
+        let root = files::search_root(&dir, &self.s.settings.library).map_or(dir, |(_, top)| top);
+        self.search_top = root.clone();
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.in_results = true;
         self.searching = true;

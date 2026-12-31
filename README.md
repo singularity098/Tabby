@@ -112,7 +112,8 @@ or the mouse's side buttons) go through the folders shown; click a tab
 file to open it (tap it, on a touch screen; double-click it, with *Open
 with a single click* off in Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
-every folder below the one shown, archives too; drag its right edge to
+the whole of the browser folder you are in, not only below the one shown
+(outside those folders, only below it), archives too; drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
 Recent, dropped on the window, or named on the command line) is shown
 there in its folder, among the files beside it; the folders it switches between, their
