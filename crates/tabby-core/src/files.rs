@@ -856,9 +856,21 @@ pub fn search_root<'a>(here: &Path, folders: &'a [PathBuf]) -> Option<(&'a Path,
     Some((folder, top.to_path_buf()))
 }
 
-/// Looks through every folder below `root` for what Tabby reads (and
-/// folders) whose names hold every word of `query`, nearest first;
-/// `found` gets them a folder at a time and returns false to stop.
+/// Where a search from `here` starts: inside an archive, the top of that
+/// archive; else the top of the one of `folders` it is in ([`search_root`]),
+/// else `here` itself.
+pub fn search_top(here: &Path, folders: &[PathBuf]) -> PathBuf {
+    if let Some((archive, _)) = in_archive(here) {
+        return archive;
+    }
+    search_root(here, folders).map_or_else(|| here.to_path_buf(), |(_, top)| top)
+}
+
+/// Looks through every folder below `root` (a folder, or an archive or a
+/// folder in one) for what Tabby reads (and folders) whose names hold every
+/// word of `query`, nearest first; `found` gets them a folder at a time and
+/// returns false to stop. Archives met on the way are matched by name but
+/// not looked into (big ones are slow to read).
 pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> bool) {
     use std::collections::{HashSet, VecDeque};
     if query.trim().is_empty() {
@@ -876,7 +888,8 @@ pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> boo
         };
         let mut hits = Vec::new();
         for e in entries {
-            if e.dir {
+            // (A folder that is a file on disk is an archive.)
+            if e.dir && !e.path.is_file() {
                 queue.push_back(e.path.clone());
             }
             if matches(&e.name, query) {
@@ -960,12 +973,23 @@ mod search_tests {
         // Opened from a copy; saved only somewhere else.
         assert_eq!(open(p).unwrap().info.title, "Zipped");
         assert_eq!(save_target(Some(p)), None);
-        // And found by a search.
-        let mut got = Vec::new();
-        search(dir.path(), "stage", &mut |h| {
-            got.extend(h.into_iter().map(|e| e.name));
-            true
-        });
-        assert_eq!(got, vec!["Stage 1.gp5"]);
+        // A search from outside it doesn't look into it.
+        let found = |root: &Path, query: &str| {
+            let mut got = Vec::new();
+            search(root, query, &mut |h| {
+                got.extend(h.into_iter().map(|e| e.name));
+                true
+            });
+            got
+        };
+        assert!(found(dir.path(), "stage").is_empty());
+        assert_eq!(found(dir.path(), "songs"), vec!["Songs.zip"]);
+        // From inside it, the whole of it is searched.
+        let library = [dir.path().to_path_buf()];
+        for here in [&zp, &inside[0].path] {
+            let top = search_top(here, &library);
+            assert_eq!(top, zp);
+            assert_eq!(found(&top, "stage"), vec!["Stage 1.gp5"]);
+        }
     }
 }

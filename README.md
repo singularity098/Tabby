@@ -113,7 +113,9 @@ file to open it (tap it, on a touch screen; double-click it, with *Open
 with a single click* off in Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
 or tar archive to look inside it as a folder; the search looks through
 the whole of the browser folder you are in, not only below the one shown
-(outside those folders, only below it), archives too; drag its right edge to
+(outside those folders, only below it). It does not look inside archives,
+which can be slow to read, unless you are inside one: then it searches that
+archive. Drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
 Recent, dropped on the window, or named on the command line) is shown
 there in its folder, among the files beside it; the folders it switches between, their

@@ -184,12 +184,13 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
             }
         }
         SearchBox(filter, "Filter", Icons.filterLine) { filter = it }
-        // The folder set in Settings that a search looks through (none: below
-        // the one shown).
-        val place = model.library
-            .filter { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
-            .maxByOrNull { it.path.length }
-            ?.label
+        // What a search looks through: the archive one is inside of, else the
+        // folder set in Settings (none: below the one shown).
+        val place = folder?.archive?.takeIf { it.isNotEmpty() }
+            ?: model.library
+                .filter { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
+                .maxByOrNull { it.path.length }
+                ?.label
         SearchBox(search, if (place == null) "Search below this folder" else "Search $place", Icons.searchLine) { search = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {

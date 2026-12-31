@@ -242,6 +242,9 @@ pub struct FolderList {
     pub entries: Vec<FileEntry>,
     pub can_up: bool,
     pub status: String,
+    /// The name of the archive the folder is inside of, which a search
+    /// then looks through ("": it is in none).
+    pub archive: String,
 }
 
 #[derive(uniffi::Record)]
@@ -1011,7 +1014,9 @@ impl Engine {
             p = d.parent();
         }
         crumbs.reverse();
+        let archive = files::in_archive(&dir).map_or_else(String::new, |(a, _)| label_of(&a));
         FolderList {
+            archive,
             path,
             crumbs,
             entries,
@@ -1021,15 +1026,16 @@ impl Engine {
     }
 
     /// Looks for names holding every word of `query` (at most `limit`)
-    /// through the whole of the browser's folder that `dir` is in, else
-    /// below `dir`. Slow on a big folder: call it
+    /// through the archive `dir` is inside of, else the whole of the
+    /// browser's folder that `dir` is in, else below `dir`; other archives
+    /// are not looked into. Slow on a big folder: call it
     /// off the main thread; a newer search (or [`Engine::stop_search`])
     /// stops it, and it returns what it found until then.
     pub fn search(&self, dir: String, query: String, limit: u32) -> Vec<FileEntry> {
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let dir = PathBuf::from(dir);
         let library = self.lock().s.settings.library.clone();
-        let root = files::search_root(&dir, &library).map_or(dir, |(_, top)| top);
+        let root = files::search_top(&dir, &library);
         let mut out = Vec::new();
         files::search(&root, &query, &mut |hits| {
             if self.search_gen.load(Ordering::SeqCst) != gen {

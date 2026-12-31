@@ -1885,12 +1885,15 @@ impl App {
         b.set_items(ModelRc::new(VecModel::from(items)));
     }
 
-    /// The name of the browser's folder that the one shown is in, which a
-    /// search looks through ("": it is in none, so only below it).
+    /// The name of what a search looks through: the archive one is inside
+    /// of, else the browser's folder that the one shown is in ("": it is in
+    /// none, so only below it).
     fn search_place(&self) -> String {
-        self.browser_dir
-            .as_deref()
-            .and_then(|d| files::search_root(d, &self.s.settings.library))
+        let dir = self.browser_dir.as_deref();
+        if let Some((archive, _)) = dir.and_then(files::in_archive) {
+            return folder_label(&archive);
+        }
+        dir.and_then(|d| files::search_root(d, &self.s.settings.library))
             .map(|(folder, _)| folder_label(folder))
             .unwrap_or_default()
     }
@@ -2152,7 +2155,7 @@ impl App {
         if query.is_empty() {
             return;
         }
-        let root = files::search_root(&dir, &self.s.settings.library).map_or(dir, |(_, top)| top);
+        let root = files::search_top(&dir, &self.s.settings.library);
         self.search_top = root.clone();
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.in_results = true;
