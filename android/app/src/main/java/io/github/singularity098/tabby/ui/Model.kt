@@ -51,6 +51,12 @@ class Model(val engine: Engine) {
      */
     var browseTo: String? by mutableStateOf(null)
 
+    /**
+     * The file last opened from the browser's search results: the browser
+     * goes to its folder once the search is cleared.
+     */
+    var foundOpen: String? = null
+
     /** The folders the file browser has shown, and the one of them shown now. */
     private val history = mutableListOf<String>()
     var historyPos by mutableStateOf(0)

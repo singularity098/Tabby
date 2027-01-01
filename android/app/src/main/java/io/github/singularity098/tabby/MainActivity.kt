@@ -10,11 +10,13 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.provider.OpenableColumns
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import io.github.singularity098.tabby.ui.Find
 import io.github.singularity098.tabby.ui.Host
 import io.github.singularity098.tabby.ui.Model
 import io.github.singularity098.tabby.ui.TabbyRoot
@@ -96,6 +98,14 @@ class MainActivity : ComponentActivity(), Host {
             model.busy = false
             model.refresh()
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && event.action == KeyEvent.ACTION_DOWN) {
+            Find.wanted = true
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

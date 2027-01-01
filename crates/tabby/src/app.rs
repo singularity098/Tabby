@@ -281,6 +281,9 @@ pub struct App {
     /// The folder searched, which results are shown relative to.
     search_top: PathBuf,
     searching: bool,
+    /// The file last opened from the search results: the browser goes to its
+    /// folder once the search is cleared.
+    found_open: Option<PathBuf>,
     in_results: bool,
     search_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
     search_tx: std::sync::mpsc::Sender<(u64, Option<Vec<files::Entry>>)>,
@@ -356,6 +359,7 @@ impl App {
             search_due: None,
             search_top: PathBuf::new(),
             searching: false,
+            found_open: None,
             in_results: false,
             search_gen: Default::default(),
             search_tx,
@@ -1103,6 +1107,7 @@ impl App {
                 a.browser_go_when_ready(d, WaitOn::Pill(i as usize));
             }
         });
+        on!(app, b, on_find, |a| a.find());
         on!(app, b, on_home, |a| {
             match a.home_dir() {
                 Some(d) => a.browser_go_when_ready(d, WaitOn::Bar),
@@ -1778,6 +1783,7 @@ impl App {
             b.set_filter(SharedString::new());
         }
         // A folder shown ends the search.
+        self.found_open = None;
         self.end_search();
         self.search.clear();
         b.set_search(SharedString::new());
@@ -2115,6 +2121,34 @@ impl App {
 
     // ------------------------------------------------------------ search
 
+    /// Ctrl+F: to the browser's search box, at its home folder, opening the
+    /// browser if need be.
+    fn find(&mut self) {
+        let ui = self.ui();
+        let b = ui.global::<Browser>();
+        if !self.s.settings.browser_open {
+            self.s.settings.browser_open = true;
+            self.s.settings.save();
+            b.set_open(true);
+        }
+        b.set_find_wanted(true);
+        self.found_open = None;
+        b.set_search(SharedString::new());
+        self.set_search("");
+        match self.home_dir() {
+            Some(d) => self.when_ready(&d.clone(), WaitOn::Bar, move |a| {
+                // (What was typed while a share answered stays.)
+                let typed = a.ui().global::<Browser>().get_search();
+                a.browser_go(Some(d));
+                if !typed.is_empty() {
+                    a.ui().global::<Browser>().set_search(typed.clone());
+                    a.set_search(&typed);
+                }
+            }),
+            None => self.browser_go(None),
+        }
+    }
+
     fn set_search(&mut self, text: &str) {
         self.search = text.to_string();
         if text.trim().is_empty() {
@@ -2126,6 +2160,9 @@ impl App {
                     self.entries = files::list_dir(d).unwrap_or_default();
                 }
                 self.filter_browser();
+            }
+            if let Some(p) = self.found_open.take() {
+                self.reveal_in_browser(&p);
             }
         } else {
             self.search_due = Some(Instant::now() + StdDuration::from_millis(300));
@@ -2226,6 +2263,9 @@ impl App {
         else {
             return;
         };
+        if self.in_results && !e.dir {
+            self.found_open = Some(e.path.clone());
+        }
         if e.dir {
             let p = e.path.clone();
             self.when_ready(&e.path, WaitOn::Row(e.path.clone()), move |a| {
@@ -2359,6 +2399,10 @@ impl App {
         let Some(c) = text.chars().next() else {
             return false;
         };
+        if ctrl && !alt && (c == 'f' || c == 'F') {
+            self.find();
+            return true;
+        }
         let e = &mut self.s.editor;
         let is = |k: Key| c == char::from(k);
         let mut typed = false;

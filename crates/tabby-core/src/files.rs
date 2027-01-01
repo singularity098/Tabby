@@ -837,6 +837,19 @@ pub fn matches(name: &str, query: &str) -> bool {
         .all(|w| n.contains(&w.to_lowercase()))
 }
 
+/// Whether a search finds `name`, in the folders `folders` below the one
+/// searched: every word of `query` is in the name or in one of those, and one
+/// at least in the name itself (so a folder found doesn't bring all that is
+/// in it), case aside. The words may come in any order.
+pub fn matches_search(folders: &str, name: &str, query: &str) -> bool {
+    let (folders, name) = (folders.to_lowercase(), name.to_lowercase());
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    words.iter().any(|w| name.contains(w))
+        && words
+            .iter()
+            .all(|w| name.contains(w) || folders.contains(w))
+}
+
 /// The one of `folders` that `here` is in (the deepest, should they nest),
 /// with its top as `here` writes it: what a search from `here` looks
 /// through, rather than only below it.
@@ -867,8 +880,8 @@ pub fn search_top(here: &Path, folders: &[PathBuf]) -> PathBuf {
 }
 
 /// Looks through every folder below `root` (a folder, or an archive or a
-/// folder in one) for what Tabby reads (and folders) whose names hold every
-/// word of `query`, nearest first; `found` gets them a folder at a time and
+/// folder in one) for what Tabby reads (and folders) matching `query`
+/// ([`matches_search`]), nearest first; `found` gets them a folder at a time and
 /// returns false to stop. Archives met on the way are matched by name but
 /// not looked into (big ones are slow to read).
 pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> bool) {
@@ -876,10 +889,11 @@ pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> boo
     if query.trim().is_empty() {
         return;
     }
-    let mut queue = VecDeque::from([root.to_path_buf()]);
+    // Each folder with the names of those down to it from `root`.
+    let mut queue = VecDeque::from([(root.to_path_buf(), String::new())]);
     // Symlinked folders can loop.
     let mut seen: HashSet<PathBuf> = HashSet::new();
-    while let Some(dir) = queue.pop_front() {
+    while let Some((dir, folders)) = queue.pop_front() {
         if !seen.insert(std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone())) {
             continue;
         }
@@ -890,9 +904,9 @@ pub fn search(root: &Path, query: &str, found: &mut dyn FnMut(Vec<Entry>) -> boo
         for e in entries {
             // (A folder that is a file on disk is an archive.)
             if e.dir && !e.path.is_file() {
-                queue.push_back(e.path.clone());
+                queue.push_back((e.path.clone(), format!("{folders}/{}", e.name)));
             }
-            if matches(&e.name, query) {
+            if matches_search(&folders, &e.name, query) {
                 hits.push(e);
             }
         }
@@ -933,6 +947,18 @@ mod search_tests {
         });
         assert_eq!(got, vec!["Boss Theme.gp5"]);
         assert!(matches("Mega Man 2.nsf", "man mega"));
+        // Words of its folders count too, beside one of its own.
+        let found = |query: &str| {
+            let mut got = Vec::new();
+            search(dir.path(), query, &mut |h| {
+                got.extend(h.into_iter().map(|e| e.name));
+                true
+            });
+            got
+        };
+        assert_eq!(found("theme games"), ["Boss Theme.gp5"]);
+        assert_eq!(found("mega games"), ["Mega"]);
+        assert_eq!(found("games"), ["Games"]);
     }
 
     #[cfg(feature = "import")]

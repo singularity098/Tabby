@@ -111,9 +111,16 @@ reopening a song from one; Back and Forward (Alt+Left and Alt+Right,
 or the mouse's side buttons) go through the folders shown; click a tab
 file to open it (tap it, on a touch screen; double-click it, with *Open
 with a single click* off in Settings), a MIDI file or chiptune to import it, and a zip, 7z, RAR
-or tar archive to look inside it as a folder; the search looks through
+or tar archive to look inside it as a folder; one box under the path
+searches or filters, with a button for each side by side at its left:
+Search, then Filter. A click on either is in that mode at once, and a click
+in the empty box searches. Filter narrows what is listed, search results
+too. Search looks through
 the whole of the browser folder you are in, not only below the one shown
-(outside those folders, only below it). It does not look inside archives,
+(outside those folders, only below it). Its words may come in any order,
+in the name or in the folders it is in, at least one of them in the name:
+"puppets metallica" finds `Metallica/Master of Puppets/02 - Master of
+Puppets.gp5`. It does not look inside archives,
 which can be slow to read, unless you are inside one: then it searches that
 archive. Drag its right edge to
 make it wider for long names; a file opened another way (Open, Open
@@ -171,6 +178,7 @@ doesn't ask to be saved until it is edited. Typing works as in Guitar Pro:
 | Page Up/Down, Ctrl+Insert, Ctrl+Enter, Ctrl+Delete | previous/next bar; insert, add, delete bars |
 | Ctrl+Z/Y, Ctrl+C/X/V, Ctrl+A | undo/redo; copy, cut, paste bars; select all |
 | Ctrl+N/O/I/S, Ctrl+Shift+S, Ctrl+P | new, open, import, save; save as; print |
+| Ctrl+F | search: the file browser opens at its home folder, typing in its search box (on Android too, with a keyboard) |
 | F11, Ctrl+plus/minus/0, Ctrl+wheel | fullscreen; zoom everything; zoom the tab |
 
 On Android the edit bar under the tracks has two rows, each scrolling

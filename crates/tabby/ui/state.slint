@@ -350,6 +350,9 @@ export global Browser {
     // The search below the folder: its words, whether it is still
     // looking, and whether the list shows what it found.
     in-out property <string> search;
+    // Ctrl+F: the browser panel takes it, once it is there.
+    in-out property <bool> find-wanted;
+    callback find();
     in property <bool> searching;
     // The browser folder the shown one is in, which a search looks through
     // ("": none of them, so only below the folder).

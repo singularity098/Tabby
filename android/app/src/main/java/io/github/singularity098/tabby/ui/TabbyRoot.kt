@@ -107,6 +107,13 @@ fun TabbyRoot(model: Model, host: Host) {
             settings = false
         }
     }
+    // Ctrl+F: the browser's search box takes it from there.
+    LaunchedEffect(Find.wanted) {
+        if (Find.wanted) {
+            browserOpen = true
+            settings = false
+        }
+    }
     LaunchedEffect(model.toast) {
         if (model.toast != null) {
             delay(3000)
