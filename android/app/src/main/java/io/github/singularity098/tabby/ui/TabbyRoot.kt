@@ -126,6 +126,7 @@ fun TabbyRoot(model: Model, host: Host) {
             TopBar(
                 model,
                 host,
+                browserOpen = browserOpen,
                 onSaveAs = { saveAs = true },
                 onFiles = { browserOpen = !browserOpen; if (browserOpen) settings = false },
                 onSettings = { settings = !settings; if (settings) browserOpen = false },
@@ -173,7 +174,7 @@ fun TabbyRoot(model: Model, host: Host) {
                             .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
                             .background(Popup),
                     ) {
-                        BrowserPanel(model, host, onClose = { browserOpen = false }, modifier = Modifier.fillMaxSize())
+                        BrowserPanel(model, host, modifier = Modifier.fillMaxSize())
                     }
                 }
                 // Settings, from the right edge.
@@ -259,7 +260,7 @@ fun TabbyRoot(model: Model, host: Host) {
 }
 
 @Composable
-private fun TopBar(model: Model, host: Host, onSaveAs: () -> Unit, onFiles: () -> Unit, onSettings: () -> Unit) {
+private fun TopBar(model: Model, host: Host, browserOpen: Boolean, onSaveAs: () -> Unit, onFiles: () -> Unit, onSettings: () -> Unit) {
     val look = LocalLook.current
     val p = model.panel
     Row(
@@ -268,7 +269,12 @@ private fun TopBar(model: Model, host: Host, onSaveAs: () -> Unit, onFiles: () -
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         // The file browser, from the left.
-        IconButton(Icons.folderLine, size = 40.dp, iconSize = 22.dp) { onFiles() }
+        IconButton(
+            if (browserOpen) Icons.panelCloseLine else Icons.panelLine,
+            Icons.panelSolid,
+            size = 40.dp,
+            iconSize = 22.dp,
+        ) { onFiles() }
         Text(
             p.title,
             color = look.textDim,

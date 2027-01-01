@@ -89,7 +89,7 @@ component TopBar inherits Rectangle {
             vertical-alignment: center;
         }
         Rectangle { width: 10px; }
-        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.sidebar-line; weight: 1.6; active: Browser.open; tip: Browser.open ? "Hide the file browser" : "Show the file browser"; clicked => { Browser.set-open(!Browser.open); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Browser.open ? Icons.panel-close-line : Icons.panel-line; icon-solid: Icons.panel-solid; weight: 1.6; tip: Browser.open ? "Hide the file browser" : "Show the file browser"; clicked => { Browser.set-open(!Browser.open); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.new-line; weight: 1.6; tip: "New song (Ctrl+N)"; clicked => { Files.new(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.folder-line; weight: 1.6; tip: "Open a tab file: Guitar Pro (GTP, GP3–GP8, GPX), Power Tab (PTB), TablEdit (TEF), MusicXML (Ctrl+O)"; clicked => { Files.open(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.import-line; weight: 1.6; tip: "Import a MIDI file or a chiptune as tab (Ctrl+I)"; clicked => { Files.import(); } }
@@ -221,7 +221,6 @@ export component MainWindow inherits Window {
         width: root.browser-width - 10px;
         height: root.body-height;
         done => { tab.focus-tab(); }
-        close => { Browser.set-open(false); tab.focus-tab(); }
     }
 
     // The browser's right edge, dragged to make it wider (for long file

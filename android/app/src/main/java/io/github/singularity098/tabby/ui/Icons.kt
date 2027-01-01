@@ -25,7 +25,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The desktop's icons (crates/tabby/ui/icons.slint): SVG path data on a
- * 24 × 24 grid, a stroked `line` and a filled `solid` (even-odd).
+ * 24 × 24 grid, a stroked `line` and a filled `solid` (even-odd; faintly
+ * if it starts with `~`).
  */
 object Icons {
     const val speedLine = "M 3.5 16 A 8.5 8.5 0 0 1 20.5 16 M 12 16 L 16.5 10 M 12 7.5 L 12 9 M 6 10 L 7 11 M 18 10 L 17 11"
@@ -42,7 +43,11 @@ object Icons {
     const val countLine = "M 4 19 L 4 15 M 9.3 19 L 9.3 11 M 14.6 19 L 14.6 7 M 20 19 L 20 3"
     const val homeLine = "M 3.5 11 L 12 3.8 L 20.5 11 M 6 9 L 6 20 L 18 20 L 18 9 M 10 20 L 10 14.5 L 14 14.5 L 14 20"
     const val archiveLine = "M 6 3.5 L 18 3.5 A 2 2 0 0 1 20 5.5 L 20 18.5 A 2 2 0 0 1 18 20.5 L 6 20.5 A 2 2 0 0 1 4 18.5 L 4 5.5 A 2 2 0 0 1 6 3.5 Z M 12 3.5 L 12 5.3 M 10.6 6.6 L 13.4 6.6 M 12 7.9 L 12 9.4 M 10.6 10.7 L 13.4 10.7 M 10.6 13 L 13.4 13 L 13.4 16.4 L 10.6 16.4 Z"
-    const val sidebarLine = "M 4.5 4.5 L 19.5 4.5 A 1.5 1.5 0 0 1 21 6 L 21 18 A 1.5 1.5 0 0 1 19.5 19.5 L 4.5 19.5 A 1.5 1.5 0 0 1 3 18 L 3 6 A 1.5 1.5 0 0 1 4.5 4.5 Z M 9 4.5 L 9 19.5"
+    // The file browser's button (Viddy's): a side panel, shaded, the arrow
+    // the way it goes: to open it, and to close it.
+    const val panelLine = "M 5 4 L 19 4 A 2 2 0 0 1 21 6 L 21 18 A 2 2 0 0 1 19 20 L 5 20 A 2 2 0 0 1 3 18 L 3 6 A 2 2 0 0 1 5 4 Z M 9.5 4 L 9.5 20 M 13.5 9 L 16.5 12 L 13.5 15"
+    const val panelCloseLine = "M 5 4 L 19 4 A 2 2 0 0 1 21 6 L 21 18 A 2 2 0 0 1 19 20 L 5 20 A 2 2 0 0 1 3 18 L 3 6 A 2 2 0 0 1 5 4 Z M 9.5 4 L 9.5 20 M 16.5 9 L 13.5 12 L 16.5 15"
+    const val panelSolid = "~M 3 6 A 2 2 0 0 1 5 4 L 9.5 4 L 9.5 20 L 5 20 A 2 2 0 0 1 3 18 Z"
     const val tabbyLine = "M 12.0 1.8 C 17.6 1.8 21.3 3.6 21.3 7.7 C 21.3 12.4 15.7 18.9 13.3 21.7 C 12.6 22.6 11.4 22.6 10.7 21.7 C 8.3 18.9 2.7 12.4 2.7 7.7 C 2.7 3.6 6.4 1.8 12.0 1.8 Z M 6 9.8 L 6 11.4 M 9 6.0 L 9 15.2 M 12 4.6 L 12 16.6 M 15 6.3 L 15 14.9 M 18 9.8 L 18 11.4"
     const val tabbySolid = ""
     const val folderLine = "M 3 6.5 A 1.5 1.5 0 0 1 4.5 5 L 9.3 5 L 11.3 7.2 L 19.5 7.2 A 1.5 1.5 0 0 1 21 8.7 L 21 17.5 A 1.5 1.5 0 0 1 19.5 19 L 4.5 19 A 1.5 1.5 0 0 1 3 17.5 Z"
@@ -54,7 +59,6 @@ object Icons {
     const val refreshLine = "M 19.05 9.43 A 7.5 7.5 0 1 1 13.30 4.61 M 10.75 2.07 L 13.30 4.61 L 10.76 7.16"
     const val chevronUp = "M 5.5 14.5 L 12 8 L 18.5 14.5"
     const val chevronDown = "M 5.5 9.5 L 12 16 L 18.5 9.5"
-    const val chevronLeft = "M 14.5 5.5 L 8 12 L 14.5 18.5"
     const val close = "M 6.5 6.5 L 17.5 17.5 M 17.5 6.5 L 6.5 17.5"
     const val plus = "M 6 12 L 18 12 M 12 6 L 12 18"
     const val minus = "M 6 12 L 18 12"
@@ -77,12 +81,12 @@ object Icons {
 fun SvgIcon(line: String = "", solid: String = "", tint: Color, size: Dp = 22.dp, weight: Float = 1.8f, modifier: Modifier = Modifier) {
     val stroke = remember(line) { if (line.isEmpty()) null else PathParser().parsePathString(line).toPath() }
     val fill = remember(solid) {
-        if (solid.isEmpty()) null else PathParser().parsePathString(solid).toPath().apply { fillType = PathFillType.EvenOdd }
+        if (solid.isEmpty()) null else PathParser().parsePathString(solid.removePrefix("~")).toPath().apply { fillType = PathFillType.EvenOdd }
     }
     Canvas(modifier.size(size)) {
         val k = this.size.minDimension / 24f
         scale(k, k, pivot = Offset.Zero) {
-            fill?.let { drawPath(it, tint) }
+            fill?.let { drawPath(it, tint, alpha = if (solid.startsWith("~")) 0.3f else 1f) }
             stroke?.let { drawPath(it, tint, style = Stroke(width = weight, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
         }
     }

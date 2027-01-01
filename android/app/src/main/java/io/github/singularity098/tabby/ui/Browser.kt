@@ -73,7 +73,7 @@ object Find {
  * switches to another without asking (unless the song was changed).
  */
 @Composable
-fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun BrowserPanel(model: Model, host: Host, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     val engine = model.engine
     // Shut and opened again, the search is cleared: to the folder of what it
@@ -95,7 +95,7 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
         // (Nothing to search yet.)
         LaunchedEffect(Find.wanted) { Find.wanted = false }
         Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Header(onClose = onClose)
+            Header()
             Text(
                 "To browse your folders, Tabby needs “All files access” (as Chippy does). " +
                     "Without it, Open and Import still pick files one at a time.",
@@ -175,7 +175,6 @@ fun BrowserPanel(model: Model, host: Host, onClose: () -> Unit, modifier: Modifi
     val shown = all.filter { filter.isBlank() || matches(it.name, filter) }
     Column(modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Header(
-            onClose = onClose,
             onBack = if (model.historyPos > 0) ({ model.travel(-1)?.let { path = it } }) else null,
             onForward = if (model.canGoForward) ({ model.travel(1)?.let { path = it } }) else null,
             onUp = if (folder?.canUp == true) ({ folder?.crumbs?.dropLast(1)?.lastOrNull()?.let { path = it.path } }) else null,
@@ -311,7 +310,6 @@ private fun open(e: FileEntry, current: Boolean, model: Model, host: Host, go: (
 
 @Composable
 private fun Header(
-    onClose: () -> Unit,
     onBack: (() -> Unit)? = null,
     onForward: (() -> Unit)? = null,
     onUp: (() -> Unit)? = null,
@@ -322,7 +320,6 @@ private fun Header(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         SvgIcon(Icons.folderLine, tint = look.paintB, size = 20.dp)
         Text("Files", color = look.text, fontSize = 16.sp, modifier = Modifier.padding(start = 6.dp).weight(1f))
-        IconButton(Icons.chevronLeft, size = 36.dp, iconSize = 18.dp) { onClose() }
     }
     // (Nothing to go through without access to the files.)
     if (onRefresh == null) return

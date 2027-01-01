@@ -191,8 +191,9 @@ exclude each other are lists: tap one, or press and slide to an item and let
 go. The tab pans freely in every direction (a fling glides on). Tap it to
 move the cursor (and the playing, while it plays), long-press to select
 bars, double-tap to play from there; with **Pick notes** on, taps pick notes
-out and a drag draws a box round them. The folder button at the left of the
-title bar slides the file browser in from the left (it asks for "All files
+out and a drag draws a box round them. The panel button at the left of the
+title bar slides the file browser in from the left, and, its arrow turned
+round, slides it away again (it asks for "All files
 access", as Chippy does; its folders are set in Settings; it goes into
 archives too; Back and Forward go through the folders shown, and the
 system's Back gesture goes back through them before closing it), and the button at the right slides Settings in from the right

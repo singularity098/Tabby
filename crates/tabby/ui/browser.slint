@@ -82,7 +82,6 @@ component FileRow inherits Rectangle {
 
 export component BrowserPanel inherits Rectangle {
     callback done;
-    callback close;
     background: Theme.surface;
     border-radius: Theme.radius;
     border-width: 1px;
@@ -181,7 +180,6 @@ export component BrowserPanel inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                IconButton { size: 32px; icon-size: 16px; icon: Icons.chevron-left; tip: "Hide the file browser"; clicked => { root.close(); } }
             }
 
             HorizontalLayout {
